@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -420,6 +421,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
   const camStreamRef = useRef<MediaStream | null>(null);
 
   const eyeRef = useRef({ tx: 0, ty: 0.08, tz: 2.85, x: 0, y: 0.08, z: 2.85 });
+  const gyroTiltRef = useRef<{ active: boolean; x: number; z: number }>({ active: false, x: 18, z: -15 });
   const remoteWandRef = useRef<{ active: boolean; normal: THREE.Vector3; depth: number }>({
     active: false,
     normal: new THREE.Vector3(0, -1, 0),
@@ -487,15 +489,19 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
           const now = performance.now();
           if (now - lastTs < 34) return;
           lastTs = now;
-          const det = detector.detectForVideo(v, now)?.detections?.[0]?.boundingBox;
-          if (det && v.videoWidth > 0 && v.videoHeight > 0) {
-            const cx = (det.originX + det.width * 0.5) / v.videoWidth; // 0..1
-            const cy = (det.originY + det.height * 0.5) / v.videoHeight; // 0..1
-            const sizeRatio = det.width / v.videoWidth;
-            // Mirror X so moving head right shifts perspective right naturally
-            eyeRef.current.tx = THREE.MathUtils.clamp((0.5 - cx) * 2.6, -1.35, 1.35);
-            eyeRef.current.ty = THREE.MathUtils.clamp((0.5 - cy) * 1.9, -0.95, 0.95);
-            eyeRef.current.tz = THREE.MathUtils.clamp(1.75 + (0.28 - sizeRatio) * 4.5, 1.8, 3.8);
+          if (v.videoWidth === 0 || v.videoHeight === 0) return;
+          try {
+            const det = detector.detectForVideo(v, now)?.detections?.[0]?.boundingBox;
+            if (det) {
+              const cx = (det.originX + det.width * 0.5) / v.videoWidth;
+              const cy = (det.originY + det.height * 0.5) / v.videoHeight;
+              const sizeRatio = det.width / v.videoWidth;
+              eyeRef.current.tx = THREE.MathUtils.clamp((0.5 - cx) * 2.6, -1.35, 1.35);
+              eyeRef.current.ty = THREE.MathUtils.clamp((0.5 - cy) * 1.9, -0.95, 0.95);
+              eyeRef.current.tz = THREE.MathUtils.clamp(1.75 + (0.28 - sizeRatio) * 4.5, 1.8, 3.8);
+            }
+          } catch {
+            /* skip transient frame */
           }
         };
         rafId = requestAnimationFrame(step);
@@ -507,7 +513,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
     return () => { cancelled = true; cancelAnimationFrame(rafId); detector?.close?.(); };
   }, [camPerspectiveOn, camShowVideo]);
 
-  // Phone standalone gyro drives BOTH off-axis perspective AND slice tilt!
+  // Phone gyro drives BOTH off-axis perspective AND slice tilt via refs (ZERO React re-render storm!)
   useEffect(() => {
     let base: { a: number; b: number; g: number } | null = null;
     const onOrient = (e: DeviceOrientationEvent) => {
@@ -516,12 +522,12 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
       if (!base) base = { a: e.alpha, b: e.beta, g: e.gamma };
       const dGamma = e.gamma - base.g;
       const dBeta = e.beta - base.b;
-      // Shift 3D window perspective from phone tilt
       eyeRef.current.tx = THREE.MathUtils.clamp((dGamma / 42) * 1.35, -1.35, 1.35);
       eyeRef.current.ty = THREE.MathUtils.clamp((-dBeta / 42) * 0.95, -0.95, 0.95);
       if (!stateRef.current.locked) {
-        setTiltX(Math.round(THREE.MathUtils.clamp(dBeta * 1.2, -85, 85)));
-        setTiltZ(Math.round(THREE.MathUtils.clamp(-dGamma * 1.2, -85, 85)));
+        gyroTiltRef.current.active = true;
+        gyroTiltRef.current.x = THREE.MathUtils.clamp(dBeta * 1.2, -85, 85);
+        gyroTiltRef.current.z = THREE.MathUtils.clamp(-dGamma * 1.2, -85, 85);
       }
     };
     window.addEventListener('deviceorientation', onOrient);
@@ -827,7 +833,9 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
           targetNormal.copy(remoteWandRef.current.normal);
           currentDepth += (remoteWandRef.current.depth - currentDepth) * 0.25;
         } else {
-          euler.set(THREE.MathUtils.degToRad(st.tiltX), 0, THREE.MathUtils.degToRad(st.tiltZ), 'XYZ');
+          const tx = gyroTiltRef.current.active ? gyroTiltRef.current.x : st.tiltX;
+          const tz = gyroTiltRef.current.active ? gyroTiltRef.current.z : st.tiltZ;
+          euler.set(THREE.MathUtils.degToRad(tx), 0, THREE.MathUtils.degToRad(tz), 'XYZ');
           targetNormal.set(0, -1, 0).applyEuler(euler).normalize();
           currentDepth += (st.depth - currentDepth) * 0.22;
         }
@@ -961,7 +969,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
               max={85}
               value={tiltX}
               disabled={locked}
-              onChange={(e) => { remoteWandRef.current.active = false; setTiltX(Number(e.target.value)); }}
+              onChange={(e) => { remoteWandRef.current.active = false; gyroTiltRef.current.active = false; setTiltX(Number(e.target.value)); }}
               aria-label="Tilt X"
               className="flex-1 accent-white cursor-pointer"
             />
@@ -971,7 +979,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
               max={85}
               value={tiltZ}
               disabled={locked}
-              onChange={(e) => { remoteWandRef.current.active = false; setTiltZ(Number(e.target.value)); }}
+              onChange={(e) => { remoteWandRef.current.active = false; gyroTiltRef.current.active = false; setTiltZ(Number(e.target.value)); }}
               aria-label="Tilt Z"
               className="flex-1 accent-white cursor-pointer"
             />
@@ -1009,22 +1017,24 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
         </div>
       </div>
 
-      {/* QR Pairing Modal */}
-      {qrOpen && (
-        <div onClick={() => setQrOpen(false)} className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-md p-4">
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[300px] alq-glass p-5 flex flex-col items-center gap-3 text-center">
-            <div className="w-full flex items-center justify-between">
-              <span className="text-[13px] font-bold flex items-center gap-1.5">
-                <Smartphone className="w-4 h-4" /> {t('امسح بالهاتف', 'Scan on Phone')}
-              </span>
-              <button onClick={() => setQrOpen(false)} className="w-7 h-7 rounded-xl bg-white/25 flex items-center justify-center">
-                <X className="w-4 h-4" />
-              </button>
+      {/* QR Pairing Modal (portaled to document.body so never clipped by header blur!) */}
+      {qrOpen &&
+        createPortal(
+          <div onClick={() => setQrOpen(false)} className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/55 backdrop-blur-md p-4">
+            <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[300px] alq-glass p-5 flex flex-col items-center gap-3 text-center">
+              <div className="w-full flex items-center justify-between">
+                <span className="text-[13px] font-bold flex items-center gap-1.5">
+                  <Smartphone className="w-4 h-4" /> {t('امسح بالهاتف', 'Scan on Phone')}
+                </span>
+                <button onClick={() => setQrOpen(false)} className="w-7 h-7 rounded-xl bg-white/25 flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {qrDataUrl && <img src={qrDataUrl} alt="QR" className="w-52 h-52 rounded-2xl bg-white p-2 shadow-xl" />}
             </div>
-            {qrDataUrl && <img src={qrDataUrl} alt="QR" className="w-48 h-48 rounded-2xl bg-white p-2 shadow-xl" />}
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Model Picker */}
       {pickerOpen && (

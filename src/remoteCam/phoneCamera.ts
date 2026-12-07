@@ -31,7 +31,7 @@ export type PhoneCommand = { t: 'show'; model: string; title: string } | { t: 'h
 export class PhoneCameraHost {
   private peer: PeerT | null = null;
   private stream: MediaStream | null = null;
-  private original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  private original = navigator.mediaDevices?.getUserMedia ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices) : null;
   private call: MediaConnection | null = null;
   private conn: DataConnection | null = null;
   private cmd: DataConnection | null = null;
@@ -54,6 +54,7 @@ export class PhoneCameraHost {
       this.call = call;
       call.answer();
       call.on('stream', (s) => {
+        if (this.stream?.id === s.id) return;
         this.stream = s;
         this.install();
         activePhone = this;
@@ -82,9 +83,20 @@ export class PhoneCameraHost {
   private install() {
     const self = this;
     navigator.mediaDevices.getUserMedia = async function (constraints?: MediaStreamConstraints) {
-      if (!self.stream || !constraints?.video) return self.original(constraints);
-      const out = new MediaStream(self.stream.getVideoTracks().map((t) => t.clone()));
-      if (constraints.audio) (await self.original({ audio: constraints.audio })).getAudioTracks().forEach((t) => out.addTrack(t));
+      if (!self.stream || !constraints?.video) {
+        if (!self.original) throw new Error('Camera unavailable');
+        return self.original(constraints);
+      }
+      const tracks = self.stream.getVideoTracks().filter((t) => t.readyState === 'live');
+      if (!tracks.length) {
+        if (!self.original) throw new Error('Phone stream ended');
+        return self.original(constraints);
+      }
+      const out = new MediaStream(tracks);
+      (out as MediaStream & { __alqamiRemotePhone?: boolean }).__alqamiRemotePhone = true;
+      if (constraints.audio && self.original) {
+        (await self.original({ audio: constraints.audio })).getAudioTracks().forEach((t) => out.addTrack(t));
+      }
       return out;
     };
   }
@@ -119,12 +131,12 @@ export class PhoneCameraHost {
     this.stream = null;
     if (activePhone === this) activePhone = null;
     announce();
-    navigator.mediaDevices.getUserMedia = this.original;
+    if (this.original && navigator.mediaDevices) navigator.mediaDevices.getUserMedia = this.original;
     if (this.peer && !this.peer.destroyed) this.onStatus({ state: 'waiting', url: `${appUrl()}?camera=${this.peer.id}` });
   }
 
   stop() {
-    navigator.mediaDevices.getUserMedia = this.original;
+    if (this.original && navigator.mediaDevices) navigator.mediaDevices.getUserMedia = this.original;
     this.stream = null;
     if (activePhone === this) activePhone = null;
     announce();
@@ -145,10 +157,15 @@ export async function sendPhoneCamera(
 ): Promise<() => void> {
   const { requestMotionPermission } = await import('../components/xr/spatial/motionPermission');
   const motionOk = await requestMotionPermission().catch(() => false);
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-    audio: false,
-  });
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+  } catch {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  }
   video.srcObject = stream;
   await video.play().catch(() => undefined);
 
@@ -173,7 +190,13 @@ export async function sendPhoneCamera(
     conn.on('open', () => {
       onStatus(motionOk ? 'متصل — الكاميرا والحركة تُرسلان · Connected: camera and motion' : 'متصل — الكاميرا فقط · Connected: camera only');
       let lastMotion = 0;
-      const onO = (e: DeviceOrientationEvent) => conn.open && conn.send({ t: 'o', a: e.alpha, b: e.beta, g: e.gamma, abs: e.absolute } satisfies Orientation);
+      let lastOrient = 0;
+      const onO = (e: DeviceOrientationEvent) => {
+        const now = performance.now();
+        if (!conn.open || now - lastOrient < 33) return;
+        lastOrient = now;
+        conn.send({ t: 'o', a: e.alpha, b: e.beta, g: e.gamma, abs: e.absolute } satisfies Orientation);
+      };
       const onM = (e: DeviceMotionEvent) => {
         const now = performance.now();
         if (!conn.open || now - lastMotion < 33) return;

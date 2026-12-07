@@ -55,7 +55,10 @@ export async function startLiveCamera(
 }
 
 export function stopLiveCamera(stream: MediaStream | null, video?: HTMLVideoElement | null): void {
-  stream?.getTracks().forEach((tr) => tr.stop());
+  const isSharedRemote = Boolean((stream as (MediaStream & { __alqamiRemotePhone?: boolean }) | null)?.__alqamiRemotePhone);
+  if (!isSharedRemote) {
+    stream?.getTracks().forEach((tr) => tr.stop());
+  }
   if (video) {
     video.pause();
     video.srcObject = null;

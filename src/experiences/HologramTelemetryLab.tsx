@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -171,11 +171,16 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
           if (cancelled) return;
           rafId = requestAnimationFrame(step);
           const v = videoRef.current;
-          if (!v || v.readyState < 2 || !landmarker) return;
+          if (!v || v.readyState < 2 || v.videoWidth === 0 || v.videoHeight === 0 || !landmarker) return;
           const now = performance.now();
           if (now - lastTs < 34) return;
           lastTs = now;
-          const hands = landmarker.detectForVideo(v, now)?.landmarks ?? [];
+          let hands: Array<Array<{ x: number; y: number; z: number }>> = [];
+          try {
+            hands = landmarker.detectForVideo(v, now)?.landmarks ?? [];
+          } catch {
+            return;
+          }
           if (hands.length === 1) {
             const w = hands[0][9];
             if (prevCenter) {

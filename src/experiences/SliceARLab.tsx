@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -685,13 +685,13 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       <svg className="absolute inset-0 w-full h-full z-20 pointer-events-none overflow-visible">
         {projectedMeasures.map((m) => (
           <g key={m.id}>
-            <line x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} stroke="#00c8ff" strokeWidth={2.5} strokeLinecap="round" />
-            <circle cx={m.x1} cy={m.y1} r={5.5} fill="#ffffff" stroke="#00c8ff" strokeWidth={2.5} />
-            <circle cx={m.x2} cy={m.y2} r={5.5} fill="#ffffff" stroke="#00c8ff" strokeWidth={2.5} />
+            <line x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} stroke="#ffffff" strokeWidth={2.5} strokeLinecap="round" />
+            <circle cx={m.x1} cy={m.y1} r={5.5} fill="#ffffff" stroke="#ffffff" strokeWidth={2.5} />
+            <circle cx={m.x2} cy={m.y2} r={5.5} fill="#ffffff" stroke="#ffffff" strokeWidth={2.5} />
           </g>
         ))}
         {pendingPointScreen && (
-          <circle cx={pendingPointScreen.x} cy={pendingPointScreen.y} r={6} fill="#ffffff" stroke="#00c8ff" strokeWidth={2.5} />
+          <circle cx={pendingPointScreen.x} cy={pendingPointScreen.y} r={6} fill="#ffffff" stroke="#ffffff" strokeWidth={2.5} />
         )}
       </svg>
 
@@ -750,7 +750,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
             value={Math.round(slicePos * 100)}
             disabled={sliceLocked}
             onChange={(e) => setSlicePos(Number(e.target.value) / 100)}
-            className="h-32 accent-sky-400 cursor-pointer disabled:opacity-40"
+            className="h-32 accent-white cursor-pointer disabled:opacity-40"
             style={{ writingMode: 'vertical-lr' as React.CSSProperties['writingMode'], direction: 'rtl' }}
           />
           <input
@@ -760,7 +760,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
             value={sliceTilt}
             disabled={sliceLocked}
             onChange={(e) => setSliceTilt(Number(e.target.value))}
-            className="w-11 accent-sky-400 cursor-pointer disabled:opacity-40"
+            className="w-11 accent-white cursor-pointer disabled:opacity-40"
           />
           <span className="text-[9.5px] font-mono">{sliceTilt}°</span>
         </div>

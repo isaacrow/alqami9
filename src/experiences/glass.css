@@ -12,6 +12,29 @@
 }
 
 .alq-glass-pill {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+  transition: transform 0.16s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.alq-glass-pill:hover {
+  background: rgba(255, 255, 255, 0.35);
+  border-color: rgba(255, 255, 255, 0.62);
+}
+
+.alq-glass-pill:active {
+  transform: scale(0.96);
+}
+
+/* Active states: pure https://css.glass white frosted glass (zero blue/cyan!) */
+.alq-glass-active,
+.alq-glass-cyan {
   background: rgba(255, 255, 255, 0.35);
   border-radius: 16px;
   box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
@@ -19,36 +42,18 @@
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.62);
   color: #ffffff;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
-  transition: transform 0.16s ease, background 0.18s ease, border-color 0.18s ease;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
 }
 
-.alq-glass-pill:hover {
-  background: rgba(255, 255, 255, 0.48);
-}
-
-.alq-glass-pill:active {
-  transform: scale(0.96);
-}
-
-.alq-glass-active {
-  background: rgba(255, 255, 255, 0.88);
+/* Subtle active inner glow so active dock items inside .alq-glass stand out cleanly without any blue */
+.alq-glass .alq-glass-active,
+.alq-glass .alq-glass-cyan {
+  background: rgba(255, 255, 255, 0.52);
   border-radius: 16px;
-  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.12);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  color: #090d16;
-  text-shadow: none;
-}
-
-.alq-glass-cyan {
-  background: rgba(0, 180, 255, 0.78);
-  border-radius: 16px;
-  box-shadow: 0 4px 28px rgba(0, 180, 255, 0.35);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.82);
-  color: #03131d;
-  text-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
 }

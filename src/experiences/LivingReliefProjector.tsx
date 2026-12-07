@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Pause, RotateCcw, Droplets, Trees, Palette, Flame, Camera, CameraOff } from 'lucide-react';
 import { assetUrl } from '../utils/assetUrl';
 import { spatialSound } from '../utils/spatialSound';
@@ -427,7 +427,7 @@ export const LivingReliefProjector: React.FC<LivingReliefProjectorProps> = ({ la
             max={100}
             value={progress}
             onChange={(e) => { setPlaying(false); setProgress(Number(e.target.value)); }}
-            className="flex-1 accent-sky-400 cursor-pointer"
+            className="flex-1 accent-white cursor-pointer"
           />
           <span className="font-mono text-[11.5px] font-bold w-9 text-center">{progress}%</span>
           <button

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -948,7 +948,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
             value={Math.round(depth * 100)}
             disabled={locked}
             onChange={(e) => { remoteWandRef.current.active = false; setDepth(Number(e.target.value) / 100); }}
-            className="flex-1 accent-sky-400 cursor-pointer"
+            className="flex-1 accent-white cursor-pointer"
           />
           <span className="font-mono text-[11px] w-8 text-center">{Math.round(depth * 100)}</span>
         </div>
@@ -963,7 +963,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
               disabled={locked}
               onChange={(e) => { remoteWandRef.current.active = false; setTiltX(Number(e.target.value)); }}
               aria-label="Tilt X"
-              className="flex-1 accent-sky-400 cursor-pointer"
+              className="flex-1 accent-white cursor-pointer"
             />
             <input
               type="range"
@@ -973,7 +973,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
               disabled={locked}
               onChange={(e) => { remoteWandRef.current.active = false; setTiltZ(Number(e.target.value)); }}
               aria-label="Tilt Z"
-              className="flex-1 accent-sky-400 cursor-pointer"
+              className="flex-1 accent-white cursor-pointer"
             />
           </div>
 
@@ -1259,7 +1259,7 @@ const PhoneCameraSliceWand: React.FC<{ hostId: string; lang: 'ar' | 'en' }> = ({
       <div className="relative z-10 w-full h-full p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between">
           <div className="h-10 px-3.5 alq-glass flex items-center gap-2 text-[12px] font-bold">
-            <span className={`w-2.5 h-2.5 rounded-full ${status === 'live' ? 'bg-emerald-400 animate-pulse' : 'bg-sky-300'}`} />
+            <span className={`w-2.5 h-2.5 rounded-full ${status === 'live' ? 'bg-emerald-400 animate-pulse' : 'bg-white'}`} />
             <span>{status === 'live' ? t('الكاميرا متصلة', 'Camera Live') : 'MRI QR'}</span>
           </div>
           <div className="h-10 px-3 alq-glass flex items-center gap-1.5 text-[11.5px] font-bold">
@@ -1269,7 +1269,7 @@ const PhoneCameraSliceWand: React.FC<{ hostId: string; lang: 'ar' | 'en' }> = ({
         </div>
 
         {/* Center Transparent Slicing Window Frame */}
-        <div className="flex-1 my-4 rounded-[20px] border-2 border-sky-300/80 shadow-[0_0_30px_rgba(56,189,248,0.35),inset_0_0_24px_rgba(56,189,248,0.18)] flex items-center justify-center">
+        <div className="flex-1 my-4 rounded-[20px] border-2 border-white/70 shadow-[0_0_30px_rgba(56,189,248,0.35),inset_0_0_24px_rgba(56,189,248,0.18)] flex items-center justify-center">
           {status !== 'live' && (
             <button onClick={() => void startWand()} className="h-14 px-8 alq-glass-cyan text-[15px] font-extrabold">
               {status === 'connecting' ? '…' : t('تشغيل كاميرا القطع', 'Start Camera Wand')}
@@ -1293,7 +1293,7 @@ const PhoneCameraSliceWand: React.FC<{ hostId: string; lang: 'ar' | 'en' }> = ({
                   liveRef.current.depth = v;
                   sendPacket();
                 }}
-                className="flex-1 accent-sky-400"
+                className="flex-1 accent-white"
               />
               <span className="font-mono text-[11px] w-8 text-center">{Math.round(depth * 100)}</span>
             </div>

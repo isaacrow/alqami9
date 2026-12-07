@@ -86,6 +86,10 @@ jobs:
           # His cloned-voice server (the owner's PC behind a tunnel); set by start-voice on that PC. Empty = Gemini voice.
           VITE_VOICE_SERVER: ${{ vars.VOICE_SERVER_URL }}
 
+      - name: Remove alqami8 custom CNAME on sibling repos (e.g. alqami9)
+        if: github.repository != 'isaacrow/alqami8'
+        run: rm -f dist/CNAME
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

@@ -1,0 +1,51 @@
+{
+  "name": "visionos-spatial-webos",
+  "private": true,
+  "version": "27.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --host",
+    "tunnel": "node scripts/tunnel.js",
+    "build": "vite build",
+    "preview": "vite preview",
+    "set-key": "node scripts/set-gemini-key.mjs"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans-arabic": "^5.3.0",
+    "@huggingface/transformers": "4.3.1",
+    "@mediapipe/tasks-vision": "^1.1.1",
+    "@tensorflow-models/mobilenet": "^2.1.1",
+    "@tensorflow/tfjs": "^4.22.0",
+    "@webarkit/jsartoolkit-nft": "1.14.0",
+    "fflate": "0.8.3",
+    "lucide-react": "^0.468.0",
+    "mind-ar": "^1.2.5",
+    "motion": "^14.6.0",
+    "n3": "^2.2.5",
+    "peerjs": "^1.5.5",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.170.0",
+    "three150": "npm:three@^0.150.1",
+    "three180": "npm:three@^0.180.0",
+    "troika-three-text": "^0.52.5",
+    "zxing-wasm": "3.1.6"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.170.0",
+    "@vitejs/plugin-basic-ssl": "^1.2.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "@webarkit/nft-marker-creator-app": "0.4.0",
+    "autoprefixer": "^10.4.20",
+    "meshoptimizer": "0.25.0",
+    "playwright-core": "^1.56.1",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.16",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.3"
+  }
+}

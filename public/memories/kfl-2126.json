@@ -1,0 +1,31 @@
+{
+ "name": "kfl-2126",
+ "gaussians": 300000,
+ "roomGaussians": 180000,
+ "from": 1179648,
+ "axes": "opencv (x right, y down, z forward)",
+ "box": {
+  "min": [
+   -0.608,
+   -0.474,
+   0.784
+  ],
+  "max": [
+   0.659,
+   0.274,
+   1.084
+  ]
+ },
+ "medianDepth": 1.095,
+ "camera": {
+  "width": 640,
+  "height": 427,
+  "fx": 533.46,
+  "fy": 533.46,
+  "cx": 320.0,
+  "cy": 213.5,
+  "vfov": 43.624,
+  "colorSpace": 0
+ },
+ "source": "Apple SHARP (Apple Machine Learning Research Model, research use only)"
+}

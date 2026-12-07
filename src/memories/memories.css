@@ -1,0 +1,80 @@
+/* Memories: step into a photograph. Plain CSS (this page carries no Tailwind). */
+:root {
+  --bg: #05070c;
+  --ink: #f5f3ee;
+  --quiet: rgba(245, 243, 238, 0.62);
+  --line: rgba(255, 255, 255, 0.14);
+  --gold: #ffd60a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif; }
+body { overflow-x: hidden; }
+button { font: inherit; color: inherit; }
+
+/* Gallery */
+.mem-gallery { max-width: 560px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 28px); }
+.mem-top { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.mem-round { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.08); display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: var(--ink); cursor: pointer; flex: none; }
+.mem-round svg { width: 20px; height: 20px; }
+.mem-title { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.15; }
+.mem-sub { margin: 4px 0 0; color: var(--quiet); font-size: 14px; }
+.mem-list { display: grid; gap: 18px; }
+.mem-card { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.mem-card img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 22px; border: 1px solid var(--line); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45); transition: transform 0.25s ease; }
+.mem-card:active img { transform: scale(0.98); }
+.mem-card h2 { margin: 12px 4px 2px; font-size: 18px; }
+.mem-card p { margin: 0 4px; color: var(--quiet); font-size: 13.5px; }
+.mem-card .mem-step { display: inline-flex; align-items: center; gap: 6px; margin: 8px 4px 0; color: var(--gold); font-size: 13px; font-weight: 600; }
+.mem-note { margin-top: 26px; color: var(--quiet); font-size: 12px; line-height: 1.6; border-top: 1px solid var(--line); padding-top: 14px; }
+.mem-note a { color: var(--quiet); }
+
+/* Viewer */
+.mem-viewer { position: fixed; inset: 0; z-index: 10; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; }
+.mem-viewer[hidden] { display: none; }
+.mem-viewer video, .mem-viewer canvas, .mem-viewer .mem-flat { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mem-viewer video { object-fit: cover; }
+.mem-viewer .mem-flat { object-fit: cover; transition: opacity 0.7s ease; pointer-events: none; }
+.mem-bar { position: absolute; inset-inline: 0; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; padding: calc(env(safe-area-inset-top) + 10px) 14px 24px; background: linear-gradient(rgba(0, 0, 0, 0.55), transparent); }
+.mem-bar .mem-name { flex: 1; min-width: 0; }
+.mem-bar h2 { margin: 0; font-size: 16px; }
+.mem-bar p { margin: 2px 0 0; font-size: 11px; color: var(--quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem-foot { position: absolute; inset-inline: 0; bottom: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 28px 16px calc(env(safe-area-inset-bottom) + 18px); background: linear-gradient(transparent, rgba(0, 0, 0, 0.65)); }
+.mem-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+.mem-main { height: 48px; padding: 0 20px; border-radius: 24px; border: 0; background: var(--gold); color: #111; font-weight: 700; font-size: 14.5px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); transition: transform 0.18s ease, background 0.2s ease; }
+.mem-main:active { transform: scale(0.96); }
+.mem-main svg { width: 18px; height: 18px; }
+.mem-portal-btn { height: 46px; padding: 0 18px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.62); background: rgba(255, 255, 255, 0.35); box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); color: #ffffff; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); font-weight: 700; font-size: 13.5px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; transition: transform 0.18s ease, background 0.2s ease; }
+.mem-portal-btn.active { background: rgba(255, 255, 255, 0.88); color: #090d16; text-shadow: none; border-color: rgba(255, 255, 255, 0.95); }
+.mem-portal-btn:active { transform: scale(0.96); }
+.mem-portal-btn svg { width: 18px; height: 18px; }
+.mem-hint { margin: 0; text-align: center; font-size: 11.5px; color: var(--quiet); max-width: 340px; }
+.mem-loading[hidden] { display: none; }
+.mem-loading { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.mem-loading span { padding: 8px 14px; border-radius: 16px; background: rgba(255, 255, 255, 0.35); border: 1px solid rgba(255, 255, 255, 0.62); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); font-size: 12.5px; font-weight: 700; display: inline-flex; gap: 8px; align-items: center; }
+.mem-loading i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.3); border-top-color: #ffffff; animation: mem-spin 0.8s linear infinite; }
+@keyframes mem-spin { to { transform: rotate(360deg); } }
+.mem-recenter { position: absolute; z-index: 3; left: 50%; top: calc(env(safe-area-inset-top) + 76px); transform: translateX(-50%); height: 40px; padding: 0 16px; border-radius: 16px; border: 1px solid rgba(255, 255, 255, 0.62); background: rgba(255, 255, 255, 0.35); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); font-size: 13px; font-weight: 700; cursor: pointer; }
+.mem-recenter[hidden] { display: none; }
+
+/* Apple Vision Pro-style Pinch-to-Expand Spatial Portal HUD */
+.mem-portal-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; }
+.mem-portal-layer[hidden] { display: none; }
+.mem-portal-ring { position: absolute; left: 50%; top: 48%; transform: translate(-50%, -50%); border-radius: 50%; border: 2.5px solid rgba(255, 255, 255, 0.88); box-shadow: 0 0 32px rgba(56, 189, 248, 0.65), inset 0 0 24px rgba(255, 255, 255, 0.35); pointer-events: none; }
+.mem-portal-seed { position: absolute; left: 50%; top: 48%; transform: translate(-50%, -50%); width: 112px; height: 148px; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.68); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); pointer-events: auto; cursor: pointer; transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.25s ease; background: #000; }
+.mem-portal-seed:hover { transform: translate(-50%, -50%) scale(1.05); }
+.mem-portal-seed img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mem-portal-seed span { position: absolute; inset-inline: 6px; bottom: 6px; padding: 4px 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.35); border: 1px solid rgba(255, 255, 255, 0.62); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); font-size: 10px; font-weight: 700; text-align: center; color: #fff; }
+.mem-portal-controls { display: flex; align-items: center; gap: 8px; width: min(350px, 92vw); padding: 8px 12px; border-radius: 16px; background: rgba(255, 255, 255, 0.35); border: 1px solid rgba(255, 255, 255, 0.62); box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+.mem-portal-controls[hidden] { display: none; }
+.mem-portal-controls input[type="range"] { flex: 1; accent-color: #ffffff; cursor: pointer; }
+.mem-portal-pct { font-family: ui-monospace, monospace; font-size: 11.5px; font-weight: 700; color: #ffffff; min-width: 38px; text-align: center; }
+.mem-portal-pill { padding: 5px 10px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.62); background: rgba(255, 255, 255, 0.28); color: #fff; font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.mem-portal-pill:hover { background: rgba(255, 255, 255, 0.5); }
+
+/* The tapped photo grows into the viewer (View Transitions). */
+::view-transition-group(mem-photo) { animation-duration: 520ms; animation-timing-function: cubic-bezier(0.2, 0.9, 0.15, 1); border-radius: 22px; overflow: hidden; }
+::view-transition-old(mem-photo), ::view-transition-new(mem-photo) { height: 100%; width: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

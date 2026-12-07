@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a1a1a" />
+    <title>Alqami | AR Manuscript &amp; Vision (Scan Mode)</title>
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+
+    <!-- Google Fonts (Exact ALQAMI3 typography) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" src="/src/alqami3/classic/page.js"></script>
+  </head>
+  <body class="dark-theme">
+    <div id="app">
+      <!-- Background Layer (MindAR Camera Viewport) -->
+      <div id="bg-layer">
+        <div id="ar-container" style="display: block;"></div>
+      </div>
+
+      <!-- UI Overlay Layer (Exact ALQAMI3 Vision Pro Style) -->
+      <div class="ui-layer">
+        <!-- Sidebar (Mode & Actions) -->
+        <div class="sidebar vision-glass">
+          <div class="sidebar-logo">
+            <img src="./images/logo.png" alt="Alqami Logo" style="width: 44px; height: 44px; object-fit: contain;" />
+          </div>
+          <div class="sidebar-actions">
+            <a id="back" class="btn-side" title="العودة · Back">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+              <span>رجوع</span>
+            </a>
+
+            <button id="btn-mode-scan" class="btn-side active" title="AR Scan Mode">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+              <span>مسح AR</span>
+            </button>
+
+            <button id="show-targets" class="btn-side" title="الصور المتتبّعة · Pictures">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              </svg>
+              <span>الصور</span>
+            </button>
+
+            <div class="sidebar-divider"></div>
+
+            <button id="btn-audio-guide" class="btn-side" title="Audio Guide">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <span>صوت</span>
+            </button>
+
+            <button id="btn-lang-toggle" class="btn-side" title="Toggle Language">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="icon-en">
+                <text x="50%" y="50%" text-anchor="middle" dy=".3em" font-size="12" font-weight="bold" font-family="sans-serif">EN</text>
+              </svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="icon-ar" style="display: none;">
+                <text x="50%" y="50%" text-anchor="middle" dy=".3em" font-size="12" font-weight="bold" font-family="sans-serif">ع</text>
+              </svg>
+            </button>
+
+            <button id="btn-theme-toggle" class="btn-side" title="Toggle Background">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="icon-sun" style="display: none;">
+                <circle cx="12" cy="12" r="5"></circle>
+                <line x1="12" y1="1" x2="12" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="23"></line>
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                <line x1="1" y1="12" x2="3" y2="12"></line>
+                <line x1="21" y1="12" x2="23" y2="12"></line>
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+              </svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="icon-moon">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+            </button>
+
+            <button id="btn-snapshot" class="btn-side" title="Capture Snapshot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="3" width="18" height="18" rx="4" ry="4"></rect>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <span>لقطة</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Main Metadata Panel (Exact ALQAMI3 4-Tab Vision Glass HUD) -->
+        <div class="main-panel-container" id="main-panel-container" style="display: none;">
+          <!-- Header / Title -->
+          <div class="panel-header vision-glass">
+            <div class="brand-text-group">
+              <div class="brand-title" id="top-title">Alqami</div>
+              <div class="brand-subtitle">AR Manuscript Intelligence</div>
+            </div>
+          </div>
+
+          <!-- Data Tabs -->
+          <div class="hud-panel vision-glass">
+            <div class="tab-nav">
+              <button class="tab-btn active" data-tab="tab-meta">بيانات القطعة</button>
+              <button class="tab-btn" data-tab="tab-transcription">الوصف</button>
+              <button class="tab-btn" data-tab="tab-graph" id="tab-btn-graph">الرسم البياني</button>
+              <button class="tab-btn" data-tab="tab-editor" id="tab-btn-editor">المحرر</button>
+            </div>
+
+            <div class="tab-content-area">
+              <!-- Tab 1: Metadata -->
+              <div id="tab-meta" class="tab-pane active">
+                <div class="meta-grid">
+                  <div class="meta-card">
+                    <div class="meta-label">العنوان / Title</div>
+                    <div id="meta-title" class="meta-value">Loading...</div>
+                  </div>
+                  <div class="meta-card">
+                    <div class="meta-label">المنشئ / Creator</div>
+                    <div id="meta-creator" class="meta-value">Loading...</div>
+                  </div>
+                  <div class="meta-card">
+                    <div class="meta-label">الحقبة / Period</div>
+                    <div id="meta-date" class="meta-value">Loading...</div>
+                  </div>
+                  <div class="meta-card">
+                    <div class="meta-label">القياسات / Extent</div>
+                    <div id="meta-extent" class="meta-value">Loading...</div>
+                  </div>
+                  <div class="meta-card" style="grid-column: 1 / -1;">
+                    <div class="meta-label">المادة / Material</div>
+                    <div id="meta-material" class="meta-value">Loading...</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab 2: Transcription / Details -->
+              <div id="tab-transcription" class="tab-pane">
+                <div class="transcription-box">
+                  <div class="meta-label">ملاحظات / Description</div>
+                  <div id="meta-notes" class="arabic-text">Loading description...</div>
+                </div>
+              </div>
+
+              <!-- Tab 3: Interactive RDF Graph Visualizer -->
+              <div id="tab-graph" class="tab-pane">
+                <div id="graph-canvas-container">
+                  <canvas id="graph-canvas"></canvas>
+                </div>
+                <div class="graph-legend">
+                  <div class="legend-item"><div class="legend-dot dot-resource"></div><span>Resource</span></div>
+                  <div class="legend-item"><div class="legend-dot dot-entity"></div><span>Linked Entity</span></div>
+                  <div class="legend-item"><div class="legend-dot dot-literal"></div><span>Literal Property</span></div>
+                </div>
+              </div>
+
+              <!-- Tab 4: Live RDF Turtle Editor -->
+              <div id="tab-editor" class="tab-pane">
+                <div class="editor-wrapper">
+                  <textarea id="ttl-code-editor" class="ttl-textarea" spellcheck="false"></textarea>
+                  <div class="editor-actions">
+                    <button id="btn-reset-rdf" class="btn-pill" style="color: #ff453a;">Reset</button>
+                    <button id="btn-apply-rdf" class="btn-pill" style="background: #0a84ff; color: #ffffff;">Update AR</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Scanning Reticle HUD (Exact ALQAMI3) -->
+        <div id="scanning-hud" class="scanning-hud" style="display: flex;">
+          <div class="reticle-box">
+            <div class="reticle-corner tl"></div>
+            <div class="reticle-corner tr"></div>
+            <div class="reticle-corner bl"></div>
+            <div class="reticle-corner br"></div>
+          </div>
+          <div class="scan-msg"><span>Align manuscript within frame</span></div>
+        </div>
+      </div>
+
+      <!-- Fallback Start Scan Button (only shown if auto-start needs a tap) -->
+      <button id="start" class="scan-start-btn vision-glass" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width: 20px; height: 20px;">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+          <circle cx="12" cy="13" r="4"></circle>
+        </svg>
+        <span>ابدأ المسح · Start Scan</span>
+      </button>
+
+      <!-- Hotspot Annotation Modal (Exact ALQAMI3) -->
+      <div id="hotspot-modal" class="modal-backdrop">
+        <div class="modal-dialog vision-glass">
+          <div class="modal-header">
+            <div id="modal-title" class="modal-title">Feature Annotation</div>
+            <button id="btn-close-modal" class="btn-icon">
+              <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div id="modal-body" class="modal-body">Annotation details.</div>
+          <div style="display: flex; justify-content: flex-end; margin-top: 15px;">
+            <button id="btn-modal-action" class="btn-pill" style="background: rgba(255, 255, 255, 0.2);">
+              Listen to Description
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pictures / Targets Picker Modal -->
+      <section id="targets" class="targets-modal-backdrop" hidden>
+        <div class="targets-modal-card vision-glass">
+          <div class="targets-modal-header">
+            <div>
+              <h2>الصور المتتبَّعة · Pictures it tracks</h2>
+              <p>اعرض إحداها على شاشة أخرى أو اطبعها ووجّه الكاميرا إليها. · Show one on another screen or print it, and point the camera at it.</p>
+            </div>
+            <button id="close-targets" class="btn-icon" aria-label="Close">
+              <svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div id="targets-list"></div>
+        </div>
+      </section>
+
+      <!-- Snapshot Flash -->
+      <div id="camera-flash" class="camera-flash"></div>
+    </div>
+  </body>
+</html>

@@ -7,7 +7,8 @@ import { ALQAMI_ARTIFACTS, AlqamiArtifact } from '../data/alqamiArtifacts';
 import { assetUrl } from '../utils/assetUrl';
 import { disposeObject, getDracoLoader } from '../utils/modelMemory';
 import { spatialSound } from '../utils/spatialSound';
-import { startLiveCamera, stopLiveCamera } from './arCamera';
+import { activePhone } from '../remoteCam/phoneCamera';
+import { requestGyroPermission, startLiveCamera, stopLiveCamera } from './arCamera';
 
 interface ModeSpec {
   id: string;
@@ -89,7 +90,10 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
     }
     if (!webcamOn && videoRef.current) {
       try {
-        const { stream } = await startLiveCamera(videoRef.current, 'user');
+        const [{ stream }] = await Promise.all([
+          startLiveCamera(videoRef.current, activePhone?.connected ? 'environment' : 'user'),
+          requestGyroPermission(),
+        ]);
         streamRef.current = stream;
         setWebcamOn(true);
         if (alsoHands) setHandTrackOn(true);
@@ -102,8 +106,41 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
     }
   }, [webcamOn]);
 
+  // Auto-attach live phone camera + gyro perspective when paired via Phone QR (or phone standalone gyro!)
   useEffect(() => {
-    return () => stopLiveCamera(streamRef.current, videoRef.current);
+    const attachPhone = async () => {
+      if (!videoRef.current) return;
+      try {
+        stopLiveCamera(streamRef.current, videoRef.current);
+        const { stream } = await startLiveCamera(videoRef.current, 'environment');
+        streamRef.current = stream;
+        setWebcamOn(true);
+        setHandTrackOn(true);
+      } catch {
+        /* ignore */
+      }
+    };
+    if (activePhone?.connected) void attachPhone();
+    const onPhone = (e: Event) => {
+      if ((e as CustomEvent<{ connected: boolean }>).detail?.connected) void attachPhone();
+    };
+    let base: { a: number; b: number; g: number } | null = null;
+    const onOrient = (e: DeviceOrientationEvent) => {
+      if (e.alpha == null || e.beta == null || e.gamma == null) return;
+      if (!base) base = { a: e.alpha, b: e.beta, g: e.gamma };
+      let da = e.alpha - base.a;
+      if (da > 180) da -= 360;
+      if (da < -180) da += 360;
+      ctrlRef.current.yaw = THREE.MathUtils.degToRad(da) * 0.85;
+      ctrlRef.current.pitch = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(e.beta - base.b) * 0.65, -0.95, 0.95);
+    };
+    window.addEventListener('alqami:phone', onPhone);
+    window.addEventListener('deviceorientation', onOrient);
+    return () => {
+      window.removeEventListener('alqami:phone', onPhone);
+      window.removeEventListener('deviceorientation', onOrient);
+      stopLiveCamera(streamRef.current, videoRef.current);
+    };
   }, []);
 
   // Real MediaPipe 21-joint 2-Hand Tracking

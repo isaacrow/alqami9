@@ -12,6 +12,7 @@ import {
   Scan,
 } from 'lucide-react';
 import { spatialSound } from '../utils/spatialSound';
+import { PhonePairQRButton } from './PhonePairQRButton';
 
 const SliceARLab = lazy(() => import('./SliceARLab'));
 const VolumetricSliceWandLab = lazy(() => import('./VolumetricSliceWandLab'));
@@ -111,10 +112,13 @@ export const SpatialExperiencesApp: React.FC = () => {
             </a>
           </nav>
 
-          <button onClick={() => setLang(isAr ? 'en' : 'ar')} className="h-9 px-3 alq-glass-pill text-[11.5px] font-bold flex items-center gap-1 shrink-0">
-            <Globe className="w-3.5 h-3.5" />
-            <span>{isAr ? 'EN' : 'ع'}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PhonePairQRButton lang={lang} />
+            <button onClick={() => setLang(isAr ? 'en' : 'ar')} className="h-9 px-3 alq-glass-pill text-[11.5px] font-bold flex items-center gap-1 shrink-0">
+              <Globe className="w-3.5 h-3.5" />
+              <span>{isAr ? 'EN' : 'ع'}</span>
+            </button>
+          </div>
         </header>
       )}
 

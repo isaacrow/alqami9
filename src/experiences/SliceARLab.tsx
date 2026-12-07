@@ -23,6 +23,7 @@ import { ALQAMI_ARTIFACTS, AlqamiArtifact } from '../data/alqamiArtifacts';
 import { assetUrl } from '../utils/assetUrl';
 import { disposeObject, downscaleTextures, getDracoLoader } from '../utils/modelMemory';
 import { spatialSound } from '../utils/spatialSound';
+import { activePhone } from '../remoteCam/phoneCamera';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from './arCamera';
 
 type SliceAxis = 'y' | 'x' | 'z' | 'diag';
@@ -211,9 +212,27 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     return () => window.removeEventListener('deviceorientation', onOrient);
   }, [arCameraOn]);
 
-  // Clean up camera on unmount
+  // Auto-attach live phone camera + gyro when paired via top Phone QR button
   useEffect(() => {
+    const attachPhone = async () => {
+      if (!videoRef.current) return;
+      try {
+        stopLiveCamera(streamRef.current, videoRef.current);
+        const { stream } = await startLiveCamera(videoRef.current, 'environment');
+        streamRef.current = stream;
+        gyroBaseRef.current = null;
+        setArCameraOn(true);
+      } catch {
+        /* ignore */
+      }
+    };
+    if (activePhone?.connected) void attachPhone();
+    const onPhone = (e: Event) => {
+      if ((e as CustomEvent<{ connected: boolean }>).detail?.connected) void attachPhone();
+    };
+    window.addEventListener('alqami:phone', onPhone);
     return () => {
+      window.removeEventListener('alqami:phone', onPhone);
       stopLiveCamera(streamRef.current, videoRef.current);
     };
   }, []);

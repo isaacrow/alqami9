@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -23,8 +23,8 @@ import { ALQAMI_ARTIFACTS, AlqamiArtifact } from '../data/alqamiArtifacts';
 import { assetUrl } from '../utils/assetUrl';
 import { disposeObject, downscaleTextures, getDracoLoader } from '../utils/modelMemory';
 import { spatialSound } from '../utils/spatialSound';
-import { activePhone } from '../remoteCam/phoneCamera';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from './arCamera';
+import { PhoneSpatialPacket, sharedPhoneState } from './spatialRelay';
 
 type SliceAxis = 'y' | 'x' | 'z' | 'diag';
 
@@ -104,12 +104,26 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
   const [pendingPointScreen, setPendingPointScreen] = useState<{ x: number; y: number } | null>(null);
   const [projectedMeasures, setProjectedMeasures] = useState<ProjectedMeasure[]>([]);
   const [measureCount, setMeasureCount] = useState<number>(0);
+  const [phoneCamFrame, setPhoneCamFrame] = useState<string | null>(sharedPhoneState.lastCamFrame);
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const gyroBaseRef = useRef<{ alpha: number; beta: number; gamma: number } | null>(null);
   const gyroDeltaRef = useRef<{ yaw: number; pitch: number; roll: number }>({ yaw: 0, pitch: 0, roll: 0 });
+  const remotePhoneRef = useRef<{
+    active: boolean;
+    normal: THREE.Vector3;
+    depth: number;
+    viewX: number;
+    viewY: number;
+  }>({
+    active: sharedPhoneState.connected,
+    normal: new THREE.Vector3(0, -1, 0),
+    depth: sharedPhoneState.lastPacket?.depth ?? 0.12,
+    viewX: 0,
+    viewY: 0,
+  });
 
   const flashToast = useCallback((msg: string) => {
     setToast(msg);
@@ -212,27 +226,37 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     return () => window.removeEventListener('deviceorientation', onOrient);
   }, [arCameraOn]);
 
-  // Auto-attach live phone camera + gyro when paired via top Phone QR button
+  // Auto-drive 3D slice plane, perspective & live AR camera backdrop from connected Phone QR (WSS spatial relay!)
   useEffect(() => {
-    const attachPhone = async () => {
-      if (!videoRef.current) return;
-      try {
-        stopLiveCamera(streamRef.current, videoRef.current);
-        const { stream } = await startLiveCamera(videoRef.current, 'environment');
-        streamRef.current = stream;
-        gyroBaseRef.current = null;
-        setArCameraOn(true);
-      } catch {
-        /* ignore */
+    const applyPkt = (pkt: PhoneSpatialPacket) => {
+      remotePhoneRef.current.active = true;
+      remotePhoneRef.current.normal.set(pkt.nx, pkt.ny, pkt.nz).normalize();
+      remotePhoneRef.current.depth = pkt.depth;
+      remotePhoneRef.current.viewX = pkt.viewX;
+      remotePhoneRef.current.viewY = pkt.viewY;
+      setSlicePos(Number(pkt.depth.toFixed(2)));
+      if (typeof pkt.locked === 'boolean') setSliceLocked(pkt.locked);
+      if (pkt.camFrame) setPhoneCamFrame(pkt.camFrame);
+    };
+
+    if (sharedPhoneState.connected && sharedPhoneState.lastPacket) {
+      applyPkt(sharedPhoneState.lastPacket);
+      if (sharedPhoneState.lastCamFrame) setPhoneCamFrame(sharedPhoneState.lastCamFrame);
+    }
+
+    const onSpatialPhone = (e: Event) => {
+      const detail = (e as CustomEvent<{ connected: boolean; pkt: PhoneSpatialPacket | null }>).detail;
+      if (!detail?.connected) {
+        remotePhoneRef.current.active = false;
+        setPhoneCamFrame(null);
+        return;
       }
+      if (detail.pkt) applyPkt(detail.pkt);
     };
-    if (activePhone?.connected) void attachPhone();
-    const onPhone = (e: Event) => {
-      if ((e as CustomEvent<{ connected: boolean }>).detail?.connected) void attachPhone();
-    };
-    window.addEventListener('alqami:phone', onPhone);
+
+    window.addEventListener('alqami:spatial-phone', onSpatialPhone);
     return () => {
-      window.removeEventListener('alqami:phone', onPhone);
+      window.removeEventListener('alqami:spatial-phone', onSpatialPhone);
       stopLiveCamera(streamRef.current, videoRef.current);
     };
   }, []);
@@ -548,8 +572,11 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       const st = stateRef.current;
 
       const gd = st.arCameraOn ? gyroDeltaRef.current : { yaw: 0, pitch: 0, roll: 0 };
-      const yaw = sceneRefs.current.orbit.yaw + gd.yaw;
-      const pitch = THREE.MathUtils.clamp(sceneRefs.current.orbit.pitch + gd.pitch, -1.25, 1.25);
+      const rp = remotePhoneRef.current;
+      const phoneYaw = rp.active ? rp.viewX * 1.15 : 0;
+      const phonePitch = rp.active ? rp.viewY * 0.65 : 0;
+      const yaw = sceneRefs.current.orbit.yaw + gd.yaw + phoneYaw;
+      const pitch = THREE.MathUtils.clamp(sceneRefs.current.orbit.pitch + gd.pitch + phonePitch, -1.25, 1.25);
       const effectiveDist = st.scale1to1 ? Math.min(sceneRefs.current.orbit.dist, 1.55) : sceneRefs.current.orbit.dist;
       camera.position.set(
         Math.sin(yaw) * Math.cos(pitch) * effectiveDist,
@@ -567,6 +594,9 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         planeFrame.visible = false;
       } else if (st.sliceLocked && sceneRefs.current.lockedLocalPlane) {
         sceneRefs.current.clipPlane.copy(sceneRefs.current.lockedLocalPlane).applyMatrix4(pivot.matrixWorld);
+        planeFrame.visible = true;
+      } else if (rp.active) {
+        sceneRefs.current.clipPlane.set(rp.normal.clone().normalize(), rp.depth * 0.72 * targetScale);
         planeFrame.visible = true;
       } else {
         const tiltRad = THREE.MathUtils.degToRad(st.sliceTilt) + (st.arCameraOn ? gd.roll * 0.4 : 0);
@@ -667,8 +697,17 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         }`}
       />
 
-      {/* Matte Studio Backdrop when AR is off */}
-      {!arCameraOn && (
+      {/* Live Connected Phone Camera AR Backdrop (over zero-NAT WSS relay!) */}
+      {!arCameraOn && phoneCamFrame && (
+        <img
+          src={phoneCamFrame}
+          alt=""
+          className="absolute inset-0 z-0 w-full h-full object-cover"
+        />
+      )}
+
+      {/* Matte Studio Backdrop when AR & Phone Camera are off */}
+      {!arCameraOn && !phoneCamFrame && (
         <div
           className="absolute inset-0 z-0 pointer-events-none"
           style={{ background: 'radial-gradient(circle at 50% 44%, #252c3d 0%, #141824 58%, #0a0d14 100%)' }}

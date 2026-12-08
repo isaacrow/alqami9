@@ -7,8 +7,8 @@ import { ALQAMI_ARTIFACTS, AlqamiArtifact } from '../data/alqamiArtifacts';
 import { assetUrl } from '../utils/assetUrl';
 import { disposeObject, getDracoLoader } from '../utils/modelMemory';
 import { spatialSound } from '../utils/spatialSound';
-import { activePhone } from '../remoteCam/phoneCamera';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from './arCamera';
+import { PhoneSpatialPacket, sharedPhoneState } from './spatialRelay';
 
 interface ModeSpec {
   id: string;
@@ -67,9 +67,11 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
   const [pickerOpen, setPickerOpen] = useState<boolean>(false);
   const [pointCount, setPointCount] = useState<number>(0);
   const [telemetry, setTelemetry] = useState({ lx: 0.5, ly: 0.5, rx: 0.5, ry: 0.5, hands: 0, fps: 60 });
+  const [phoneCamFrame, setPhoneCamFrame] = useState<string | null>(sharedPhoneState.lastCamFrame);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const monoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const phoneImgRef = useRef<HTMLImageElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -91,7 +93,7 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
     if (!webcamOn && videoRef.current) {
       try {
         const [{ stream }] = await Promise.all([
-          startLiveCamera(videoRef.current, activePhone?.connected ? 'environment' : 'user'),
+          startLiveCamera(videoRef.current, 'user'),
           requestGyroPermission(),
         ]);
         streamRef.current = stream;
@@ -106,26 +108,35 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
     }
   }, [webcamOn]);
 
-  // Auto-attach live phone camera + gyro perspective when paired via Phone QR (or phone standalone gyro!)
+  // Live drive Hologram yaw/pitch/explode + camera backdrop from connected Phone QR (WSS spatial relay!) & standalone gyro
   useEffect(() => {
-    const attachPhone = async () => {
-      if (!videoRef.current) return;
-      try {
-        stopLiveCamera(streamRef.current, videoRef.current);
-        const { stream } = await startLiveCamera(videoRef.current, 'environment');
-        streamRef.current = stream;
-        setWebcamOn(true);
-        setHandTrackOn(true);
-      } catch {
-        /* ignore */
+    const applyPkt = (pkt: PhoneSpatialPacket) => {
+      ctrlRef.current.yaw = pkt.viewX * 1.45;
+      ctrlRef.current.pitch = THREE.MathUtils.clamp(pkt.viewY * 0.9, -1.0, 1.0);
+      if (typeof pkt.explode === 'number') {
+        ctrlRef.current.explode = pkt.explode;
+        setExplode(pkt.explode);
       }
+      if (pkt.camFrame) setPhoneCamFrame(pkt.camFrame);
     };
-    if (activePhone?.connected) void attachPhone();
-    const onPhone = (e: Event) => {
-      if ((e as CustomEvent<{ connected: boolean }>).detail?.connected) void attachPhone();
+
+    if (sharedPhoneState.connected && sharedPhoneState.lastPacket) {
+      applyPkt(sharedPhoneState.lastPacket);
+      if (sharedPhoneState.lastCamFrame) setPhoneCamFrame(sharedPhoneState.lastCamFrame);
+    }
+
+    const onSpatialPhone = (e: Event) => {
+      const detail = (e as CustomEvent<{ connected: boolean; pkt: PhoneSpatialPacket | null }>).detail;
+      if (!detail?.connected) {
+        setPhoneCamFrame(null);
+        return;
+      }
+      if (detail.pkt) applyPkt(detail.pkt);
     };
+
     let base: { a: number; b: number; g: number } | null = null;
     const onOrient = (e: DeviceOrientationEvent) => {
+      if (sharedPhoneState.connected) return;
       if (e.alpha == null || e.beta == null || e.gamma == null) return;
       if (!base) base = { a: e.alpha, b: e.beta, g: e.gamma };
       let da = e.alpha - base.a;
@@ -134,10 +145,10 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
       ctrlRef.current.yaw = THREE.MathUtils.degToRad(da) * 0.85;
       ctrlRef.current.pitch = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(e.beta - base.b) * 0.65, -0.95, 0.95);
     };
-    window.addEventListener('alqami:phone', onPhone);
+    window.addEventListener('alqami:spatial-phone', onSpatialPhone);
     window.addEventListener('deviceorientation', onOrient);
     return () => {
-      window.removeEventListener('alqami:phone', onPhone);
+      window.removeEventListener('alqami:spatial-phone', onSpatialPhone);
       window.removeEventListener('deviceorientation', onOrient);
       stopLiveCamera(streamRef.current, videoRef.current);
     };
@@ -220,12 +231,17 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
     let rafId = 0;
     const draw = (now: number) => {
       rafId = requestAnimationFrame(draw);
-      const w = c.width, h = c.height, v = videoRef.current;
+      const w = c.width, h = c.height, v = videoRef.current, pImg = phoneImgRef.current;
       if (webcamOn && v && v.readyState >= 2) {
         ctx.save();
         ctx.scale(-1, 1);
         ctx.filter = 'grayscale(100%) contrast(135%)';
         ctx.drawImage(v, -w, 0, w, h);
+        ctx.restore();
+      } else if (pImg && pImg.complete && pImg.naturalWidth > 0) {
+        ctx.save();
+        ctx.filter = 'grayscale(100%) contrast(135%)';
+        ctx.drawImage(pImg, 0, 0, w, h);
         ctx.restore();
       } else {
         ctx.fillStyle = '#090d14';
@@ -457,6 +473,15 @@ export const HologramTelemetryLab: React.FC<HologramTelemetryLabProps> = ({ init
           webcamOn ? 'opacity-70' : 'opacity-0 pointer-events-none'
         }`}
       />
+
+      {!webcamOn && phoneCamFrame && (
+        <img
+          ref={phoneImgRef}
+          src={phoneCamFrame}
+          alt=""
+          className="absolute inset-0 z-0 w-full h-full object-cover opacity-70"
+        />
+      )}
 
       <div ref={mountRef} className="absolute inset-0 z-10 cursor-grab active:cursor-grabbing" />
 

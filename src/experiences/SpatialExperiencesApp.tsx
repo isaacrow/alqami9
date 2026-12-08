@@ -16,6 +16,7 @@ import { PhonePairQRButton } from './PhonePairQRButton';
 
 const SliceARLab = lazy(() => import('./SliceARLab'));
 const VolumetricSliceWandLab = lazy(() => import('./VolumetricSliceWandLab'));
+const PhoneSpatialWand = lazy(() => import('./PhoneSpatialWand'));
 const RoomPortalLab = lazy(() => import('./RoomPortalLab'));
 const LivingReliefProjector = lazy(() => import('./LivingReliefProjector'));
 const HologramTelemetryLab = lazy(() => import('./HologramTelemetryLab'));
@@ -55,6 +56,8 @@ export const SpatialExperiencesApp: React.FC = () => {
     () => new URLSearchParams(window.location.search).get('artifact') || undefined
   );
   const [lang, setLang] = useState<'ar' | 'en'>(() => {
+    const q = new URLSearchParams(window.location.search).get('lang')?.toLowerCase();
+    if (q === 'en' || q === 'ar') return q;
     try {
       return localStorage.getItem('alqami_lang') === 'en' ? 'en' : 'ar';
     } catch {
@@ -63,7 +66,8 @@ export const SpatialExperiencesApp: React.FC = () => {
   });
 
   const isAr = lang === 'ar';
-  const isWandController = Boolean(new URLSearchParams(window.location.search).get('wand'));
+  const wandRoomId = new URLSearchParams(window.location.search).get('wand');
+  const isWandController = Boolean(wandRoomId);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -130,20 +134,26 @@ export const SpatialExperiencesApp: React.FC = () => {
             </div>
           }
         >
-          {mode === 'slice-ar' && <SliceARLab initialArtifactId={artifactId} lang={lang} />}
-          {mode === 'mri-wand' && <VolumetricSliceWandLab initialArtifactId={artifactId} lang={lang} />}
-          {mode === 'portal' && <RoomPortalLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
-          {mode === 'nineveh' && <LivingReliefProjector lang={lang} />}
-          {mode === 'telemetry' && <HologramTelemetryLab initialArtifactId={artifactId} lang={lang} />}
-          {mode === 'hokusai' && <LivingCanvasGallery lang={lang} />}
-          {mode === 'crate' && (
-            <div className="w-full h-full p-2 sm:p-4 bg-[#07090e]">
-              <AlqamiVinylCrateShowcase
-                lang={lang}
-                onSelectArtifact={(a) => switchMode('telemetry', a.id)}
-                onOpenSliceAR={(a) => switchMode('slice-ar', a.id)}
-              />
-            </div>
+          {wandRoomId ? (
+            <PhoneSpatialWand roomId={wandRoomId} lang={lang} />
+          ) : (
+            <>
+              {mode === 'slice-ar' && <SliceARLab initialArtifactId={artifactId} lang={lang} />}
+              {mode === 'mri-wand' && <VolumetricSliceWandLab initialArtifactId={artifactId} lang={lang} />}
+              {mode === 'portal' && <RoomPortalLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
+              {mode === 'nineveh' && <LivingReliefProjector lang={lang} />}
+              {mode === 'telemetry' && <HologramTelemetryLab initialArtifactId={artifactId} lang={lang} />}
+              {mode === 'hokusai' && <LivingCanvasGallery lang={lang} />}
+              {mode === 'crate' && (
+                <div className="w-full h-full p-2 sm:p-4 bg-[#07090e]">
+                  <AlqamiVinylCrateShowcase
+                    lang={lang}
+                    onSelectArtifact={(a) => switchMode('telemetry', a.id)}
+                    onOpenSliceAR={(a) => switchMode('slice-ar', a.id)}
+                  />
+                </div>
+              )}
+            </>
           )}
         </Suspense>
       </main>

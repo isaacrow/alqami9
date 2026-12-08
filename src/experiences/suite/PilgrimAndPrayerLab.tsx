@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { spatialSound } from '../../utils/spatialSound';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from '../arCamera';
+import { ARCameraVideo, ARTogglePill, useLiveARCamera } from './LiveARBackdrop';
 import {
   KARBALA_LAT,
   KARBALA_LON,
@@ -68,7 +69,8 @@ export const PilgrimAndPrayerLab: React.FC<PilgrimAndPrayerLabProps> = ({ lang =
   const qiblaVideoRef = useRef<HTMLVideoElement | null>(null);
   const qiblaStreamRef = useRef<MediaStream | null>(null);
 
-  // Saved Spot (Arbaeen / Karbala meeting point)
+  // Saved Spot (Arbaeen / Karbala meeting point) + Real Live Camera AR Spot Beacon!
+  const { videoRef: spotVideoRef, arOn: spotArOn, busy: spotBusy, toggleAR: toggleSpotAR } = useLiveARCamera(false, 'environment');
   const [spot, setSpot] = useState<SavedSpot | null>(() => {
     try {
       const raw = localStorage.getItem('alqami9_pilgrim_spot');
@@ -340,30 +342,35 @@ export const PilgrimAndPrayerLab: React.FC<PilgrimAndPrayerLabProps> = ({ lang =
         )}
 
         {tab === 'spot' && (
-          <div className="max-w-lg mx-auto alq-glass p-5 flex flex-col items-center gap-4 text-center">
+          <div className="relative max-w-lg mx-auto alq-glass p-5 flex flex-col items-center gap-4 text-center overflow-hidden min-h-[420px]">
+            <ARCameraVideo videoRef={spotVideoRef} arOn={spotArOn} />
+            <div className="relative z-10 w-full flex items-center justify-between">
+              <span className="text-[12.5px] font-bold">{t('توجيه AR لنقطة اللقاء', 'AR Meeting Spot')}</span>
+              <ARTogglePill arOn={spotArOn} busy={spotBusy} onClick={() => void toggleSpotAR()} />
+            </div>
             {spot ? (
-              <>
-                <div className="text-[16px] font-extrabold">{spot.note}</div>
-                <div className="w-40 h-40 rounded-full border-2 border-white/60 bg-white/10 flex items-center justify-center">
+              <div className="relative z-10 flex flex-col items-center gap-3 my-auto">
+                <div className="alq-glass px-4 py-1 text-[15px] font-extrabold">{spot.note}</div>
+                <div className="w-40 h-40 rounded-full border-2 border-white/75 bg-black/25 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(255,255,255,0.28)]">
                   <Navigation
                     className={`w-16 h-16 transition-transform duration-150 ${spotDist < 25 ? 'text-emerald-300 fill-emerald-300' : 'text-white fill-white'}`}
                     style={{ transform: `rotate(${spotBear}deg)` }}
                   />
                 </div>
-                <div className="text-[28px] font-mono font-extrabold">
+                <div className="alq-glass px-4 py-1 text-[26px] font-mono font-extrabold">
                   {spotDist < 25
                     ? t('وصلت تقريباً', 'Almost there')
                     : spotDist < 1000
                     ? `${Math.round(spotDist)} m`
                     : `${(spotDist / 1000).toFixed(2)} km`}
                 </div>
-                <div className="text-[11px] opacity-80">
+                <div className="text-[11px] opacity-90">
                   {t('حُفظ الساعة', 'Saved at')} {spot.savedAt}
                   {coords.acc ? ` · ±${coords.acc}m` : ''}
                 </div>
-              </>
+              </div>
             ) : (
-              <div className="py-6 text-[13px] opacity-85">
+              <div className="relative z-10 py-6 text-[13px] opacity-90 my-auto">
                 {t('قف في نقطة اللقاء واحفظ مكانك للعودة إليه في الزحام دون إنترنت.', 'Stand at your meeting point and save it to navigate back offline.')}
               </div>
             )}
@@ -372,9 +379,9 @@ export const PilgrimAndPrayerLab: React.FC<PilgrimAndPrayerLabProps> = ({ lang =
               value={spotNote}
               onChange={(e) => setSpotNote(e.target.value)}
               placeholder={t('مثلاً: موكب أهل البصرة، الباب ٣', 'e.g. Gate 3, Mawkib')}
-              className="w-full h-10 px-3 rounded-xl bg-white/20 border border-white/40 text-[13px] outline-none placeholder:text-white/70"
+              className="relative z-10 w-full h-10 px-3 rounded-xl bg-black/35 backdrop-blur-md border border-white/45 text-[13px] outline-none placeholder:text-white/75"
             />
-            <button onClick={saveMySpot} className="w-full h-11 alq-glass-active text-[13px] font-extrabold flex items-center justify-center gap-2">
+            <button onClick={saveMySpot} className="relative z-10 w-full h-11 alq-glass-active text-[13px] font-extrabold flex items-center justify-center gap-2">
               <MapPin className="w-4 h-4" />
               <span>{spot ? t('تحديث مكاني الآن', 'Update Saved Spot') : t('احفظ مكاني الآن', 'Save My Spot Now')}</span>
             </button>

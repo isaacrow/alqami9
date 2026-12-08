@@ -16,6 +16,7 @@ import { ALQAMI_ARTIFACTS, AlqamiArtifact } from '../../data/alqamiArtifacts';
 import { IRAQ_MONUMENTS, MUSEUM_FLOORPLAN, MuseumRoom } from '../../data/iraqMonuments';
 import { assetUrl } from '../../utils/assetUrl';
 import { spatialSound } from '../../utils/spatialSound';
+import { ARCameraVideo, ARTogglePill, useLiveARCamera } from './LiveARBackdrop';
 
 interface TourStop {
   id: string;
@@ -130,10 +131,12 @@ export const ToursAndMapLab: React.FC<ToursAndMapLabProps> = ({ lang = 'ar', onI
   const [rate, setRate] = useState(1.0);
   const [audience, setAudience] = useState<'child' | 'visitor' | 'researcher'>('visitor');
 
-  // Floor Plan & Wayfinding state
+  // Floor Plan & Real Live-Camera AR Wayfinding state
   const [floorIdx, setFloorIdx] = useState(0);
   const [selectedRoom, setSelectedRoom] = useState<MuseumRoom | null>(MUSEUM_FLOORPLAN[0]?.rooms[2] || null);
   const [heading, setHeading] = useState(0);
+  const [wayfindingAR, setWayfindingAR] = useState(false);
+  const { videoRef: wayVideoRef, arOn: wayArOn, busy: wayBusy, toggleAR: toggleWayCam } = useLiveARCamera(false, 'environment');
 
   // Collected Cards & Kiosk Insights state
   const [collected, setCollected] = useState<string[]>(() => {
@@ -390,15 +393,44 @@ export const ToursAndMapLab: React.FC<ToursAndMapLabProps> = ({ lang = 'ar', onI
                 </div>
                 {selectedRoom && (
                   <div className="flex items-center gap-2 text-[11px] font-bold">
-                    <Navigation
-                      className="w-4 h-4 transition-transform duration-150"
-                      style={{ transform: `rotate(${roomWayBearing - heading}deg)` }}
-                    />
-                    <span>{selectedRoom.name[lang]}</span>
+                    <button
+                      onClick={() => {
+                        const next = !wayfindingAR;
+                        setWayfindingAR(next);
+                        if (next && !wayArOn) void toggleWayCam();
+                        if (!next && wayArOn) void toggleWayCam();
+                      }}
+                      className={`h-8 px-2.5 text-[11px] font-bold flex items-center gap-1.5 ${
+                        wayfindingAR ? 'alq-glass-active' : 'alq-glass-pill'
+                      }`}
+                    >
+                      <Navigation className="w-3.5 h-3.5" />
+                      <span>{wayfindingAR ? t('خريطة 2D', '2D Map') : t('توجيه AR', 'AR Wayfind')}</span>
+                    </button>
                   </div>
                 )}
               </div>
 
+              {wayfindingAR && selectedRoom ? (
+                <div className="relative w-full h-[360px] rounded-2xl overflow-hidden bg-black">
+                  <ARCameraVideo videoRef={wayVideoRef} arOn={wayArOn} />
+                  <div className="relative z-10 w-full h-full flex flex-col items-center justify-between p-4">
+                    <div className="w-full flex items-center justify-between">
+                      <span className="alq-glass px-3 py-1 text-[12px] font-bold">{selectedRoom.name[lang]}</span>
+                      <ARTogglePill arOn={wayArOn} busy={wayBusy} onClick={() => void toggleWayCam()} />
+                    </div>
+                    <div className="w-40 h-40 rounded-full border-2 border-white/75 bg-black/25 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(255,255,255,0.3)]">
+                      <Navigation
+                        className="w-20 h-20 fill-white text-white transition-transform duration-150"
+                        style={{ transform: `rotate(${roomWayBearing - heading}deg)` }}
+                      />
+                    </div>
+                    <div className="alq-glass px-4 py-1.5 text-[12px] font-mono font-bold">
+                      {Math.round(Math.hypot(selectedRoom.x + selectedRoom.w * 0.5 - 30, 37 - (selectedRoom.y + selectedRoom.h * 0.5)))} m · {Math.round(roomWayBearing)}°
+                    </div>
+                  </div>
+                </div>
+              ) : (
               <svg viewBox={`0 0 ${floor.width} ${floor.height}`} className="w-full h-auto max-h-[420px] select-none">
                 {floor.rooms.map((rm) => {
                   const isSel = selectedRoom?.id === rm.id;
@@ -437,6 +469,7 @@ export const ToursAndMapLab: React.FC<ToursAndMapLabProps> = ({ lang = 'ar', onI
                   );
                 })}
               </svg>
+              )}
             </div>
 
             <div className="alq-glass p-3.5 flex flex-col gap-2.5 max-h-[460px] overflow-y-auto">

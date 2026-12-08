@@ -28,8 +28,9 @@ import {
   geoDistanceMeters,
   starHorizontal,
 } from './prayerMath';
+import { ARCameraVideo, ARTogglePill, useLiveARCamera } from './LiveARBackdrop';
 
-type IraqTool = 'map' | 'sky' | 'globe' | 'then-now';
+type IraqTool = 'map' | 'geo-ar' | 'sky' | 'globe' | 'then-now';
 
 export interface IraqHeritageLabProps {
   lang?: 'ar' | 'en';
@@ -71,12 +72,13 @@ export const IraqHeritageLab: React.FC<IraqHeritageLabProps> = ({ lang = 'ar' })
   return (
     <div dir={isAr ? 'rtl' : 'ltr'} className="relative w-full h-full flex flex-col bg-[#070a12] text-white overflow-hidden">
       {/* Compact Sub-Tool Switcher */}
-      <div className="shrink-0 z-20 flex items-center justify-center gap-1.5 px-3 py-2 bg-black/25 backdrop-blur-md">
+      <div className="shrink-0 z-20 flex items-center justify-start sm:justify-center gap-1.5 px-3 py-2 bg-black/25 backdrop-blur-md overflow-x-auto [scrollbar-width:none]">
         {[
           { id: 'map' as IraqTool, ar: 'خريطة العراق (48)', en: 'Iraq Map (48)', Icon: MapPin },
+          { id: 'geo-ar' as IraqTool, ar: 'معالم AR حية', en: 'Geo-AR', Icon: Compass },
           { id: 'sky' as IraqTool, ar: 'السماء البابلية', en: 'Babylonian Sky', Icon: Stars },
-          { id: 'globe' as IraqTool, ar: 'كرة الرمال', en: 'Snow Globe', Icon: Sparkles },
-          { id: 'then-now' as IraqTool, ar: 'الأمس واليوم', en: 'Then & Now', Icon: History },
+          { id: 'globe' as IraqTool, ar: 'كرة الرمال AR', en: 'Snow Globe AR', Icon: Sparkles },
+          { id: 'then-now' as IraqTool, ar: 'الأمس واليوم AR', en: 'Then & Now AR', Icon: History },
         ].map(({ id, ar, en, Icon }) => (
           <button
             key={id}
@@ -105,6 +107,7 @@ export const IraqHeritageLab: React.FC<IraqHeritageLabProps> = ({ lang = 'ar' })
             onOpenTool={(next) => setTool(next)}
           />
         )}
+        {tool === 'geo-ar' && <GeoARMonumentView lang={lang} monument={selected} coords={coords} />}
         {tool === 'sky' && <BabylonianSkyAR lang={lang} coords={coords} />}
         {tool === 'globe' && <GoldenSandGlobe lang={lang} monument={selected} />}
         {tool === 'then-now' && <ThenNowCamera lang={lang} monument={selected} />}
@@ -237,10 +240,13 @@ const IraqMonumentsMap: React.FC<{
                 style={{ transform: `rotate(${relBearing}deg)` }}
               />
             </div>
+            <button onClick={() => onOpenTool('geo-ar')} className="h-9 px-3 alq-glass-active text-[11px] font-bold">
+              {t('عرض AR', 'Geo-AR')}
+            </button>
             <button onClick={() => onOpenTool('globe')} className="h-9 px-3 alq-glass-pill text-[11px] font-bold">
               {t('كرة الرمال', 'Globe')}
             </button>
-            <button onClick={() => onOpenTool('then-now')} className="h-9 px-3 alq-glass-active text-[11px] font-bold">
+            <button onClick={() => onOpenTool('then-now')} className="h-9 px-3 alq-glass-pill text-[11px] font-bold">
               {t('الأمس واليوم', 'Then & Now')}
             </button>
           </div>
@@ -293,6 +299,80 @@ const IraqMonumentsMap: React.FC<{
               </div>
             </button>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ── 1B. REAL LIVE-CAMERA GEO-AR MONUMENT VIEW (GeoARView.swift) ──────────────────────────────────────────────────
+const GeoARMonumentView: React.FC<{ lang: 'ar' | 'en'; monument: IraqMonument; coords: { lat: number; lon: number } }> = ({
+  lang,
+  monument,
+  coords,
+}) => {
+  const isAr = lang === 'ar';
+  const t = (ar: string, en: string) => (isAr ? ar : en);
+  const { videoRef, arOn, busy, gyroRef, toggleAR } = useLiveARCamera(true, 'environment');
+  const [scale1to1, setScale1to1] = useState(true);
+  const [relAngle, setRelAngle] = useState(0);
+
+  const distM = geoDistanceMeters(coords.lat, coords.lon, monument.latitude, monument.longitude);
+  const bearing = geoBearingDegrees(coords.lat, coords.lon, monument.latitude, monument.longitude);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      let diff = bearing - gyroRef.current.heading;
+      while (diff > 180) diff -= 360;
+      while (diff < -180) diff += 360;
+      setRelAngle(diff);
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [bearing, gyroRef]);
+
+  // Project monument floating beacon horizontally onto the live AR camera field of view (~70 deg FOV)
+  const screenX = Math.max(8, Math.min(92, 50 + (relAngle / 42) * 50));
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#070b14]">
+      <ARCameraVideo videoRef={videoRef} arOn={arOn} />
+
+      {/* Floating AR Monument Horizon Pin over Live Camera */}
+      <div
+        style={{ left: `${screenX}%`, top: '44%', transform: 'translate(-50%, -50%)' }}
+        className="absolute z-10 flex flex-col items-center gap-2 transition-[left] duration-100 pointer-events-none"
+      >
+        <div className="alq-glass p-2.5 flex flex-col items-center gap-1.5 text-center w-[210px] shadow-2xl">
+          {monument.imageURL && (
+            <img
+              src={monument.imageURL}
+              alt={monument.nameEn}
+              className={`w-full rounded-xl object-cover ${scale1to1 ? 'h-32' : 'h-20'}`}
+            />
+          )}
+          <div className="text-[13px] font-extrabold">{isAr ? monument.nameAr : monument.nameEn}</div>
+          <div className="font-mono text-[11px] opacity-85">
+            {distM < 1000 ? `${Math.round(distM)} m` : `${(distM / 1000).toFixed(1)} km`} · {monument.height || 20}m
+          </div>
+        </div>
+        <div className="w-0.5 h-16 bg-gradient-to-b from-white to-transparent" />
+        <div className="w-4 h-4 rounded-full border-2 border-white bg-white/40 shadow-[0_0_20px_#fff]" />
+      </div>
+
+      {/* Top AR Controls */}
+      <div className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2">
+        <div className="alq-glass px-3.5 py-2 text-[11.5px] font-bold flex items-center gap-2">
+          <Navigation className="w-4 h-4 transition-transform" style={{ transform: `rotate(${relAngle}deg)` }} />
+          <span>{Math.round(bearing)}° · {isAr ? monument.nameAr : monument.nameEn}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setScale1to1((v) => !v)}
+            className={`h-9 px-3 text-[11px] font-bold ${scale1to1 ? 'alq-glass-active' : 'alq-glass-pill'}`}
+          >
+            {scale1to1 ? '1:1' : t('طاولة', 'Table')}
+          </button>
+          <ARTogglePill arOn={arOn} busy={busy} onClick={() => void toggleAR()} />
         </div>
       </div>
     </div>
@@ -519,12 +599,13 @@ const BabylonianSkyAR: React.FC<{ lang: 'ar' | 'en'; coords: { lat: number; lon:
   );
 };
 
-// ── 3. SHAKEABLE GOLDEN SAND SNOW GLOBE (Three.js Glass Sphere + Wood/Gold Base + 800 Swirling Sand Grains!) ────
+// ── 3. SHAKEABLE GOLDEN SAND SNOW GLOBE IN REAL LIVE-CAMERA AR! ────
 const GoldenSandGlobe: React.FC<{ lang: 'ar' | 'en'; monument: IraqMonument }> = ({ lang, monument }) => {
   const isAr = lang === 'ar';
   const t = (ar: string, en: string) => (isAr ? ar : en);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const swirlImpulseRef = useRef<number>(0.85);
+  const { videoRef, arOn, busy, gyroRef, toggleAR } = useLiveARCamera(true, 'environment');
 
   const featuredGlb = useMemo(() => {
     const a = ALQAMI_ARTIFACTS.find((x) => Boolean(x.model?.glb) && !x.model.flat && x.id === 'KFL-KSH-2165')
@@ -672,7 +753,9 @@ const GoldenSandGlobe: React.FC<{ lang: 'ar' | 'en'; monument: IraqMonument }> =
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.04, clock.getDelta());
-      root.rotation.y = yaw + clock.elapsedTime * 0.18;
+      const g = gyroRef.current;
+      root.rotation.y = yaw + clock.elapsedTime * 0.18 + (g.active ? g.yaw * 0.65 : 0);
+      root.rotation.x = g.active ? g.pitch * 0.35 : 0;
 
       if (swirlImpulseRef.current > 0.02) {
         const imp = swirlImpulseRef.current;
@@ -741,10 +824,17 @@ const GoldenSandGlobe: React.FC<{ lang: 'ar' | 'en'; monument: IraqMonument }> =
   }, [featuredGlb]);
 
   return (
-    <div className="relative w-full h-full overflow-hidden" style={{ background: 'radial-gradient(circle at 50% 45%, #231e18 0%, #0d0c10 70%)' }}>
-      <div ref={mountRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" />
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 alq-glass px-4 py-1.5 text-[12px] font-bold">
-        {isAr ? monument.nameAr : monument.nameEn}
+    <div
+      className="relative w-full h-full overflow-hidden"
+      style={!arOn ? { background: 'radial-gradient(circle at 50% 45%, #231e18 0%, #0d0c10 70%)' } : undefined}
+    >
+      <ARCameraVideo videoRef={videoRef} arOn={arOn} />
+      <div ref={mountRef} className="absolute inset-0 z-10 cursor-grab active:cursor-grabbing" />
+      <div className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2">
+        <div className="alq-glass px-4 py-1.5 text-[12px] font-bold">
+          {isAr ? monument.nameAr : monument.nameEn}
+        </div>
+        <ARTogglePill arOn={arOn} busy={busy} onClick={() => void toggleAR()} />
       </div>
       <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20">
         <button
@@ -793,7 +883,18 @@ const ThenNowCamera: React.FC<{ lang: 'ar' | 'en'; monument: IraqMonument }> = (
     }
   };
 
-  useEffect(() => () => stopLiveCamera(streamRef.current, videoRef.current), []);
+  useEffect(() => {
+    // Auto-start live rear camera for Then & Now AR overlay
+    if (videoRef.current && !streamRef.current) {
+      void startLiveCamera(videoRef.current, 'environment')
+        .then(({ stream }) => {
+          streamRef.current = stream;
+          setCamOn(true);
+        })
+        .catch(() => { /* wait for manual tap */ });
+    }
+    return () => stopLiveCamera(streamRef.current, videoRef.current);
+  }, []);
 
   return (
     <div

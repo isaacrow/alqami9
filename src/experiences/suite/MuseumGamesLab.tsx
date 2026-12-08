@@ -21,6 +21,7 @@ import { assetUrl } from '../../utils/assetUrl';
 import { disposeObject, downscaleTextures, getDracoLoader } from '../../utils/modelMemory';
 import { spatialSound } from '../../utils/spatialSound';
 import { startLiveCamera, stopLiveCamera } from '../arCamera';
+import { ARCameraVideo, ARTogglePill, useLiveARCamera } from './LiveARBackdrop';
 
 type GameTool = 'dig' | 'jar' | 'detail' | 'pose' | 'compare' | 'morph';
 
@@ -216,7 +217,7 @@ const ExcavationGame: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[]; onOp
   );
 };
 
-// ── 2. REBUILD THE JAR: 3D SHATTER & MEND CONSERVATOR PUZZLE (JarPuzzleView.swift) ───────────────────────────────
+// ── 2. REBUILD THE JAR: 3D SHATTER & MEND IN REAL LIVE-CAMERA AR! ───────────────────────────────
 const RebuildJarGame: React.FC<{ lang: 'ar' | 'en' }> = ({ lang }) => {
   const isAr = lang === 'ar';
   const t = (ar: string, en: string) => (isAr ? ar : en);
@@ -224,6 +225,9 @@ const RebuildJarGame: React.FC<{ lang: 'ar' | 'en' }> = ({ lang }) => {
   const [placed, setPlaced] = useState(0);
   const [holding, setHolding] = useState(false);
   const resetFnRef = useRef<() => void>(() => {});
+  const { videoRef, arOn, busy, gyroRef, toggleAR } = useLiveARCamera(true, 'environment');
+  const arOnRef = useRef(arOn);
+  arOnRef.current = arOn;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -384,6 +388,12 @@ const RebuildJarGame: React.FC<{ lang: 'ar' | 'en' }> = ({ lang }) => {
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const el = clock.elapsedTime;
+      const g = gyroRef.current;
+      if (g.active) {
+        camera.position.set(Math.sin(g.yaw * 0.5) * 3.2, 1.45 + g.pitch * 0.65, Math.cos(g.yaw * 0.5) * 3.2);
+        camera.lookAt(0, 0.2, 0);
+      }
+      table.visible = !arOnRef.current;
       ghostJar.rotation.y = Math.sin(el * 0.4) * 0.08;
       if (heldIdx !== null) {
         const s = shards[heldIdx];
@@ -409,13 +419,17 @@ const RebuildJarGame: React.FC<{ lang: 'ar' | 'en' }> = ({ lang }) => {
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      <div ref={mountRef} className="absolute inset-0 cursor-pointer" />
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 alq-glass px-4 py-2 text-[12px] font-bold text-center">
-        {placed === 8
-          ? t('أصلحت الجرة كما يفعل المرمّمون!', 'You mended the jar, as conservators do!')
-          : holding
-          ? t('اضغط في الوسط لتركيب الشظية في مكانها', 'Tap center to snap shard into place')
-          : t('اضغط على أي شظية فخارية لالتقاطها', 'Tap any scattered pottery shard to pick it up')}
+      <ARCameraVideo videoRef={videoRef} arOn={arOn} />
+      <div ref={mountRef} className="absolute inset-0 z-10 cursor-pointer" />
+      <div className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2">
+        <div className="alq-glass px-4 py-2 text-[12px] font-bold">
+          {placed === 8
+            ? t('أصلحت الجرة كما يفعل المرمّمون!', 'You mended the jar, as conservators do!')
+            : holding
+            ? t('اضغط في الوسط لتركيب الشظية في مكانها', 'Tap center to snap shard into place')
+            : t('اضغط على أي شظية فخارية لالتقاطها', 'Tap any scattered pottery shard to pick it up')}
+        </div>
+        <ARTogglePill arOn={arOn} busy={busy} onClick={() => void toggleAR()} />
       </div>
 
       <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2">
@@ -667,7 +681,7 @@ const StatuePoseGame: React.FC<{ lang: 'ar' | 'en' }> = ({ lang }) => {
   );
 };
 
-// ── 5. PHOTO VS 3D MODEL WIPE COMPARE (CompareView.swift) ────────────────────────────────────────────────────────
+// ── 5. PHOTO VS 3D MODEL WIPE COMPARE IN REAL LIVE-CAMERA AR! ────────────────────────────────────────────────────
 const PhotoCompare3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> = ({ lang, pool }) => {
   const isAr = lang === 'ar';
   const t = (ar: string, en: string) => (isAr ? ar : en);
@@ -675,6 +689,7 @@ const PhotoCompare3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> = 
   const [split, setSplit] = useState(50);
   const artifact = pool[idx] || pool[0];
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const { videoRef, arOn, busy, toggleAR } = useLiveARCamera(true, 'environment');
 
   useEffect(() => {
     const container = mountRef.current;
@@ -753,6 +768,7 @@ const PhotoCompare3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> = 
 
   return (
     <div dir="ltr" className="relative w-full h-full overflow-hidden bg-[#0a0d14]">
+      <ARCameraVideo videoRef={videoRef} arOn={arOn} />
       <div ref={mountRef} className="absolute inset-0 z-10 cursor-grab active:cursor-grabbing" />
 
       {/* Museum Photo clipped by vertical wipe slider */}
@@ -771,7 +787,7 @@ const PhotoCompare3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> = 
         <button onClick={() => setIdx((i) => (i + 1) % Math.min(24, pool.length))} className="h-9 px-3 alq-glass-active text-[11.5px] font-bold">
           {artifact.title[lang]} ↻
         </button>
-        <span className="alq-glass px-3 py-1.5 text-[11.5px] font-bold">{t('نموذج 3D', '3D Model')}</span>
+        <ARTogglePill arOn={arOn} busy={busy} onClick={() => void toggleAR()} />
       </div>
 
       <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-40 w-[min(90vw,400px)] alq-glass px-4 py-2.5 flex items-center gap-3">
@@ -782,7 +798,7 @@ const PhotoCompare3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> = 
   );
 };
 
-// ── 6. 5,000-POINT 3D PARTICLE MORPH (ParticleMorphView.swift) ───────────────────────────────────────────────────
+// ── 6. 5,000-POINT 3D PARTICLE MORPH IN REAL LIVE-CAMERA AR! ───────────────────────────────────────────────────
 const ParticleMorph3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> = ({ lang, pool }) => {
   const isAr = lang === 'ar';
   const t = (ar: string, en: string) => (isAr ? ar : en);
@@ -793,6 +809,9 @@ const ParticleMorph3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> =
   const targetsRef = useRef<Float32Array | null>(null);
   const count = 5000;
   const artifact = pool[idx] || pool[0];
+  const { videoRef, arOn, busy, gyroRef, toggleAR } = useLiveARCamera(true, 'environment');
+  const arOnRef = useRef(arOn);
+  arOnRef.current = arOn;
 
   // Auto-cycle every 7s when enabled
   useEffect(() => {
@@ -893,7 +912,9 @@ const ParticleMorph3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> =
     let rafId = 0;
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      const g = gyroRef.current;
       pts.rotation.y += 0.005;
+      pts.rotation.x = g.active ? g.pitch * 0.45 : 0;
       const tgt = targetsRef.current;
       const sc = scatterRef.current;
       scatterRef.current *= 0.9;
@@ -921,9 +942,13 @@ const ParticleMorph3D: React.FC<{ lang: 'ar' | 'en'; pool: AlqamiArtifact[] }> =
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#050810]">
-      <div ref={mountRef} className="absolute inset-0 cursor-pointer" />
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 alq-glass px-4 py-1.5 text-[12.5px] font-bold">
-        {artifact.title[lang]}
+      <ARCameraVideo videoRef={videoRef} arOn={arOn} dim />
+      <div ref={mountRef} className="absolute inset-0 z-10 cursor-pointer" />
+      <div className="absolute top-3 inset-x-3 z-20 flex items-center justify-between gap-2">
+        <div className="alq-glass px-4 py-1.5 text-[12.5px] font-bold">
+          {artifact.title[lang]}
+        </div>
+        <ARTogglePill arOn={arOn} busy={busy} onClick={() => void toggleAR()} />
       </div>
       <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2">
         <button onClick={() => setIdx((i) => (i + 1) % Math.min(18, pool.length))} className="h-10 px-4 alq-glass-active text-[12px] font-bold flex items-center gap-1.5">

@@ -66,18 +66,25 @@ export function stopLiveCamera(stream: MediaStream | null, video?: HTMLVideoElem
 }
 
 export async function requestGyroPermission(): Promise<boolean> {
-  const DOE = (
-    window as unknown as {
-      DeviceOrientationEvent?: { requestPermission?: () => Promise<'granted' | 'denied'> };
-    }
-  ).DeviceOrientationEvent;
-  if (typeof DOE?.requestPermission === 'function') {
+  const win = window as unknown as {
+    DeviceOrientationEvent?: { requestPermission?: () => Promise<'granted' | 'denied'> };
+    DeviceMotionEvent?: { requestPermission?: () => Promise<'granted' | 'denied'> };
+  };
+  let granted = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window;
+  if (typeof win.DeviceOrientationEvent?.requestPermission === 'function') {
     try {
-      const res = await DOE.requestPermission();
-      return res === 'granted';
+      const res = await win.DeviceOrientationEvent.requestPermission();
+      granted = res === 'granted';
     } catch {
-      return false;
+      granted = false;
     }
   }
-  return typeof window !== 'undefined' && 'DeviceOrientationEvent' in window;
+  if (typeof win.DeviceMotionEvent?.requestPermission === 'function') {
+    try {
+      await win.DeviceMotionEvent.requestPermission();
+    } catch {
+      /* ignore motion fallback */
+    }
+  }
+  return granted;
 }

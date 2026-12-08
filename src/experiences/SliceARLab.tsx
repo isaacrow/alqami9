@@ -783,8 +783,9 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     publishDesktopModelState(item.id, visualStyle);
   }, [item.id, visualStyle]);
 
-  // Unified Zero-NAT WSS Phone Spatial Relay listener (drives out-of-screen 3D slice & perspective — NEVER mirrors phone cam onto desktop!)
+  // Unified Zero-NAT WSS Phone Spatial Relay listener (ZERO React setState storm -> instant 60fps slicing!)
   useEffect(() => {
+    let lastUiSync = 0;
     const applyPkt = (pkt: PhoneSpatialPacket) => {
       remotePhoneRef.current.active = true;
       remotePhoneRef.current.normal.set(pkt.nx, pkt.ny, pkt.nz).normalize();
@@ -792,12 +793,18 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       remotePhoneRef.current.viewX = pkt.viewX;
       remotePhoneRef.current.viewY = pkt.viewY;
       remotePhoneRef.current.viewZ = pkt.viewZ;
-      setSlicePos(Number(pkt.depth.toFixed(2)));
       eyeRef.current.tx = THREE.MathUtils.clamp(pkt.viewX * 1.45, -1.5, 1.5);
       eyeRef.current.ty = THREE.MathUtils.clamp(pkt.viewY * 1.05, -1.05, 1.05);
       eyeRef.current.tz = THREE.MathUtils.clamp(2.55 * pkt.viewZ, 1.65, 3.6);
-      if (typeof pkt.locked === 'boolean') setSliceLocked(pkt.locked);
-      if (typeof pkt.explode === 'number' && stateRef.current.holoShellOn) setExplode(pkt.explode);
+      if (typeof pkt.locked === 'boolean' && pkt.locked !== stateRef.current.sliceLocked) {
+        setSliceLocked(pkt.locked);
+      }
+      const now = performance.now();
+      if (now - lastUiSync >= 120) {
+        lastUiSync = now;
+        setSlicePos(Number(pkt.depth.toFixed(2)));
+        if (typeof pkt.explode === 'number' && stateRef.current.holoShellOn) setExplode(pkt.explode);
+      }
     };
 
     if (sharedPhoneState.connected && sharedPhoneState.lastPacket) {
@@ -1863,15 +1870,21 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
 
       if (st.window3dOn) {
         const eye = eyeRef.current;
-        eye.x += (eye.tx - eye.x) * 0.14;
-        eye.y += (eye.ty - eye.y) * 0.14;
-        eye.z += (eye.tz - eye.z) * 0.14;
+        // Crisp 0.45 off-axis eye tracking (zero sluggish lag!)
+        eye.x += (eye.tx - eye.x) * 0.45;
+        eye.y += (eye.ty - eye.y) * 0.45;
+        eye.z += (eye.tz - eye.z) * 0.45;
         const aspect = (container.clientWidth || 900) / Math.max(1, container.clientHeight || 650);
         applyOffAxisPerspective(camera, eye.x, eye.y, eye.z, halfHScreen * aspect, halfHScreen);
-        // Protrude artifact OUT OF THE SCREEN (z = +0.34 > zFront = 0.0)!
-        pivot.position.lerp(tmpA.set(ho.x, 0.04 + ho.y + Math.sin(elapsed * 1.4) * 0.015, 0.34), 0.15);
-        pivot.rotation.y = sceneRefs.current.orbit.yaw + (st.windOn ? Math.sin(elapsed * 3.5) * wPow * 0.18 : 0);
-        pivot.rotation.x = sceneRefs.current.orbit.pitch * 0.5 + (st.windOn ? Math.cos(elapsed * 2.8) * wPow * 0.12 : 0);
+        // When Phone is slicing through the model: FREEZE THE MODEL 100% STOPPED IN MID-AIR!
+        if (rp.active) {
+          pivot.position.set(0, 0.04, 0.34);
+          pivot.rotation.set(0, sceneRefs.current.orbit.yaw, 0);
+        } else {
+          pivot.position.lerp(tmpA.set(ho.x, 0.04 + ho.y + Math.sin(elapsed * 1.4) * 0.015, 0.34), 0.25);
+          pivot.rotation.y = sceneRefs.current.orbit.yaw + (st.windOn ? Math.sin(elapsed * 3.5) * wPow * 0.18 : 0);
+          pivot.rotation.x = sceneRefs.current.orbit.pitch * 0.5 + (st.windOn ? Math.cos(elapsed * 2.8) * wPow * 0.12 : 0);
+        }
       } else {
         const phoneYaw = rp.active ? rp.viewX * 1.15 : 0;
         const phonePitch = rp.active ? rp.viewY * 0.65 : 0;
@@ -1886,19 +1899,24 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
           Math.cos(yaw) * Math.cos(pitch) * effectiveDist
         );
         camera.lookAt(0, 0, 0);
-        pivot.position.lerp(
-          tmpA.set(
-            ho.x + (st.windOn ? windDirRef.current.x * wPow * 0.10 : 0),
-            ho.y + (st.windOn ? Math.cos(elapsed * 3.1) * wPow * 0.04 : 0),
-            0
-          ),
-          0.16
-        );
-        pivot.rotation.set(
-          st.windOn ? Math.sin(elapsed * 3.8) * wPow * 0.16 : 0,
-          st.windOn ? Math.cos(elapsed * 2.9) * wPow * 0.20 : 0,
-          st.windOn ? -windDirRef.current.x * wPow * 0.14 : 0
-        );
+        if (rp.active) {
+          pivot.position.set(0, 0, 0);
+          pivot.rotation.set(0, 0, 0);
+        } else {
+          pivot.position.lerp(
+            tmpA.set(
+              ho.x + (st.windOn ? windDirRef.current.x * wPow * 0.10 : 0),
+              ho.y + (st.windOn ? Math.cos(elapsed * 3.1) * wPow * 0.04 : 0),
+              0
+            ),
+            0.16
+          );
+          pivot.rotation.set(
+            st.windOn ? Math.sin(elapsed * 3.8) * wPow * 0.16 : 0,
+            st.windOn ? Math.cos(elapsed * 2.9) * wPow * 0.20 : 0,
+            st.windOn ? -windDirRef.current.x * wPow * 0.14 : 0
+          );
+        }
       }
 
       const targetScale =

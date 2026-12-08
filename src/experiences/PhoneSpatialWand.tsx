@@ -302,8 +302,9 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     viewY: 0,
     viewZ: 1.0,
     yawRad: 0,
-    pitchRad: 0.16,
+    pitchRad: 0.14,
     rollRad: 0,
+    accelVelZ: 0,
     explode: 0.18,
     locked: false,
     palette: 'mri' as RelayPalette,
@@ -422,7 +423,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     recenterZero();
   };
 
-  // 3. Real-Time 3D Gyroscope + Optical Monitor-Proximity Depth (NO mirrored camera JPEG spam -> 30-50Hz ultra-smooth!)
+  // 3. ULTRA-FAST 60Hz Gyro + Linear Accelerometer Push-Z + 20Hz Optical Monitor-Proximity (ZERO React re-render storm!)
   useEffect(() => {
     const euler = new THREE.Euler();
     const vec = new THREE.Vector3();
@@ -440,7 +441,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       const db = e.beta - b.b;
       const dg = e.gamma - b.g;
 
-      // Exact physical phone tilt -> 3D slicing plane normal (shared by BOTH Phone AR 3D and Desktop!)
+      // Exact physical phone blade plane normal (model stays FROZEN; phone blade tilts through it!)
       euler.set(
         THREE.MathUtils.degToRad(db * 1.15),
         THREE.MathUtils.degToRad(da * 0.45),
@@ -452,9 +453,9 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       liveRef.current.ny = vec.y;
       liveRef.current.nz = vec.z;
 
-      // Real 3D physical perspective of the phone around the floating model in front of the real monitor!
-      liveRef.current.yawRad = THREE.MathUtils.degToRad(-da) * 0.9;
-      liveRef.current.pitchRad = THREE.MathUtils.clamp(0.16 + THREE.MathUtils.degToRad(db) * 0.72, -1.15, 1.15);
+      // Phone camera perspective looks around the STOPPED stationary 3D model
+      liveRef.current.yawRad = THREE.MathUtils.degToRad(-da) * 0.88;
+      liveRef.current.pitchRad = THREE.MathUtils.clamp(0.14 + THREE.MathUtils.degToRad(db) * 0.72, -1.15, 1.15);
       liveRef.current.rollRad = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(-dg) * 0.45, -0.75, 0.75);
 
       liveRef.current.viewX = THREE.MathUtils.clamp(-da / 34 + dg / 60, -1, 1);
@@ -462,66 +463,105 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       liveRef.current.explode = THREE.MathUtils.clamp(Math.abs(dg) / 55, 0, 1);
 
       const now = performance.now();
-      if (now - lastPoseSent >= 24) {
+      if (now - lastPoseSent >= 16) {
         lastPoseSent = now;
         publishNow();
       }
     };
 
-    window.addEventListener('deviceorientation', onOrient);
+    // Real physical forward/backward phone thrust (DeviceMotion acceleration.z) -> INSTANT push-through-model response!
+    let lastMotionT = performance.now();
+    const onMotion = (e: DeviceMotionEvent) => {
+      if (!liveRef.current.autoProximity || liveRef.current.locked) return;
+      const az = e.acceleration?.z;
+      if (az == null || !Number.isFinite(az)) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - lastMotionT) * 0.001);
+      lastMotionT = now;
+      // Deadzone filter tiny hand tremor, integrate real forward/back phone motion straight into slice depth!
+      const cleanAz = Math.abs(az) > 0.35 ? az : 0;
+      liveRef.current.accelVelZ = liveRef.current.accelVelZ * 0.84 + cleanAz * dt * 0.65;
+      if (Math.abs(liveRef.current.accelVelZ) > 0.004) {
+        const nextD = THREE.MathUtils.clamp(liveRef.current.depth - liveRef.current.accelVelZ * 0.42, -0.78, 0.78);
+        liveRef.current.depth = nextD;
+        liveRef.current.manualOffset = nextD;
+        if (now - lastPoseSent >= 16) {
+          lastPoseSent = now;
+          publishNow();
+        }
+      }
+    };
 
-    // Lightweight optical monitor-proximity sensor: pushing phone closer to the glowing monitor slices deeper through the model!
+    window.addEventListener('deviceorientation', onOrient);
+    window.addEventListener('devicemotion', onMotion);
+
+    // Lightweight 32x24 @ 20Hz optical monitor-proximity sensor (zero GPU stall on mobile!)
     const probeCanvas = document.createElement('canvas');
-    probeCanvas.width = 48;
-    probeCanvas.height = 36;
+    probeCanvas.width = 32;
+    probeCanvas.height = 24;
     const pCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+    let lastProbe = 0;
     let rafId = 0;
 
     const camTick = () => {
       rafId = requestAnimationFrame(camTick);
+      const now = performance.now();
+      if (now - lastProbe < 50) return; // 20Hz probe -> zero ReadPixels stutter!
+      lastProbe = now;
       const v = videoRef.current;
       if (!pCtx || !v || v.readyState < 2 || v.videoWidth === 0) return;
       if (!liveRef.current.autoProximity || liveRef.current.locked) return;
 
-      pCtx.drawImage(v, 0, 0, 48, 36);
-      const px = pCtx.getImageData(0, 0, 48, 36).data;
+      pCtx.drawImage(v, 0, 0, 32, 24);
+      const px = pCtx.getImageData(0, 0, 32, 24).data;
       let bright = 0;
       let sumX = 0;
       let sumY = 0;
-      for (let y = 0; y < 36; y++) {
-        for (let x = 0; x < 48; x++) {
-          const idx = (y * 48 + x) * 4;
+      for (let y = 0; y < 24; y++) {
+        for (let x = 0; x < 32; x++) {
+          const idx = (y * 32 + x) * 4;
           const luma = px[idx] * 0.299 + px[idx + 1] * 0.587 + px[idx + 2] * 0.114;
-          if (luma > 92) {
+          if (luma > 88) {
             bright++;
-            sumX += x / 48;
-            sumY += y / 36;
+            sumX += x / 32;
+            sumY += y / 24;
           }
         }
       }
-      const coverage = bright / (48 * 36);
+      const coverage = bright / (32 * 24);
       if (coverage > 0.04) {
         if (liveRef.current.baseCoverage === null) liveRef.current.baseCoverage = coverage;
         const ratio = (coverage - liveRef.current.baseCoverage) / Math.max(0.14, liveRef.current.baseCoverage);
-        const proxDepth = THREE.MathUtils.clamp(liveRef.current.manualOffset - ratio * 0.65, -0.78, 0.78);
-        liveRef.current.depth += (proxDepth - liveRef.current.depth) * 0.18;
-        liveRef.current.viewZ = THREE.MathUtils.clamp(1.0 - ratio * 0.35, 0.68, 1.42);
-        setDepth(Number(liveRef.current.depth.toFixed(2)));
+        const proxDepth = THREE.MathUtils.clamp(liveRef.current.manualOffset - ratio * 0.72, -0.78, 0.78);
+        // Fast crisp blend (0.48 instead of sluggish 0.18!)
+        liveRef.current.depth += (proxDepth - liveRef.current.depth) * 0.48;
+        liveRef.current.viewZ = THREE.MathUtils.clamp(1.0 - ratio * 0.42, 0.58, 1.45);
 
         const cx = sumX / bright;
         const cy = sumY / bright;
-        liveRef.current.viewX = THREE.MathUtils.clamp(liveRef.current.viewX * 0.72 + (0.5 - cx) * 0.85, -1, 1);
-        liveRef.current.viewY = THREE.MathUtils.clamp(liveRef.current.viewY * 0.72 + (cy - 0.5) * 0.85, -1, 1);
+        liveRef.current.viewX = THREE.MathUtils.clamp(liveRef.current.viewX * 0.55 + (0.5 - cx) * 0.9, -1, 1);
+        liveRef.current.viewY = THREE.MathUtils.clamp(liveRef.current.viewY * 0.55 + (cy - 0.5) * 0.9, -1, 1);
+        publishNow();
       }
     };
     rafId = requestAnimationFrame(camTick);
 
-    // Keep ultra-smooth 18Hz pose sync even when holding phone still
-    const hb = window.setInterval(() => publishNow(), 55);
+    // Throttled 8Hz UI slider readout sync (ZERO React re-render lag during 60Hz motion!)
+    const uiTimer = window.setInterval(() => {
+      setDepth((prev) => {
+        const cur = Number(liveRef.current.depth.toFixed(2));
+        return Math.abs(prev - cur) >= 0.01 ? cur : prev;
+      });
+    }, 125);
+
+    // Keep smooth 25Hz heartbeat sync
+    const hb = window.setInterval(() => publishNow(), 40);
     return () => {
       cancelAnimationFrame(rafId);
       window.clearInterval(hb);
+      window.clearInterval(uiTimer);
       window.removeEventListener('deviceorientation', onOrient);
+      window.removeEventListener('devicemotion', onMotion);
     };
   }, [publishNow]);
 
@@ -541,7 +581,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       stencil: true,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(1.35, window.devicePixelRatio || 1));
     renderer.setSize(w, h);
     renderer.setClearColor(0x000000, 0);
     renderer.localClippingEnabled = true;
@@ -712,9 +752,10 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       const dt = Math.min(0.05, clock.getDelta());
       const s = liveRef.current;
 
-      // Phone's REAL 3D physical perspective camera orbiting the floating object in front of the real monitor!
-      // Pushing phone closer (lower depth/viewZ) brings the 3D model closer so you literally pass THROUGH it!
-      const dist = THREE.MathUtils.clamp(2.25 * s.viewZ, 1.35, 3.1);
+      // MODEL STAYS 100% STOPPED AT (0,0,0)! Your phone physically moves forward INTO & THROUGH it!
+      // Deeper slice (lower depth) brings camera physically closer so you walk straight through the solid sculpture!
+      const depthFactor = THREE.MathUtils.clamp(0.75 + (s.depth + 0.78) * 0.72, 0.78, 2.35);
+      const dist = THREE.MathUtils.clamp(depthFactor * s.viewZ, 0.95, 2.85);
       camera.position.set(
         Math.sin(s.yawRad) * Math.cos(s.pitchRad) * dist,
         Math.sin(s.pitchRad) * dist,
@@ -725,8 +766,9 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
 
       if (!s.locked) {
         tgtN.set(s.nx, s.ny, s.nz).normalize();
-        curN.lerp(tgtN, 0.28).normalize();
-        curDepth += (s.depth - curDepth) * 0.28;
+        // Crisp 0.72 direct tracking — zero sluggish rubber-band lag!
+        curN.lerp(tgtN, 0.72).normalize();
+        curDepth += (s.depth - curDepth) * 0.72;
       }
 
       const speed = Math.abs(curDepth - prevDepth) / Math.max(0.016, dt);

@@ -447,19 +447,23 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
     publishDesktopModelState(selected.id, palette === 'xray' ? 'xray' : 'mri');
   }, [selected.id, palette]);
 
-  // Subscribe to Unified Zero-NAT WSS Spatial Phone Relay (works from top Phone QR OR this tab's QR!)
+  // Subscribe to Unified Zero-NAT WSS Spatial Phone Relay (ZERO React re-render storm -> instant 60fps slicing!)
   useEffect(() => {
+    let lastUiSync = 0;
     const applyPacket = (pkt: PhoneSpatialPacket) => {
       remoteWandRef.current.active = true;
       remoteWandRef.current.normal.set(pkt.nx, pkt.ny, pkt.nz).normalize();
       remoteWandRef.current.depth = pkt.depth;
-      setDepth(Number(pkt.depth.toFixed(2)));
-      // Off-axis perspective shifts dramatically around the out-of-screen model as you move your phone!
       eyeRef.current.tx = THREE.MathUtils.clamp(pkt.viewX * 1.45, -1.5, 1.5);
       eyeRef.current.ty = THREE.MathUtils.clamp(pkt.viewY * 1.05, -1.05, 1.05);
       eyeRef.current.tz = THREE.MathUtils.clamp(2.55 * pkt.viewZ, 1.65, 3.6);
-      if (typeof pkt.locked === 'boolean') setLocked(pkt.locked);
-      if (pkt.palette) setPalette(pkt.palette);
+      if (typeof pkt.locked === 'boolean' && pkt.locked !== stateRef.current.locked) setLocked(pkt.locked);
+      if (pkt.palette && pkt.palette !== stateRef.current.palette) setPalette(pkt.palette);
+      const now = performance.now();
+      if (now - lastUiSync >= 120) {
+        lastUiSync = now;
+        setDepth(Number(pkt.depth.toFixed(2)));
+      }
     };
 
     if (sharedPhoneState.connected && sharedPhoneState.lastPacket) {
@@ -919,9 +923,9 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
       const st = stateRef.current;
 
       const eye = eyeRef.current;
-      eye.x += (eye.tx - eye.x) * 0.14;
-      eye.y += (eye.ty - eye.y) * 0.14;
-      eye.z += (eye.tz - eye.z) * 0.14;
+      eye.x += (eye.tx - eye.x) * 0.45;
+      eye.y += (eye.ty - eye.y) * 0.45;
+      eye.z += (eye.tz - eye.z) * 0.45;
 
       const aspect = (container.clientWidth || 900) / Math.max(1, container.clientHeight || 650);
       const halfW = halfHScreen * aspect;
@@ -930,23 +934,24 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
       const elapsed = clock.elapsedTime;
       coneUniforms.uTime.value = elapsed;
 
-      // Subtle living levitation while protruding out of the screen
-      pivot.position.y = 0.05 + Math.sin(elapsed * 1.4) * 0.016;
+      // Keep the 3D head 100% STOPPED/FROZEN when Phone is slicing through it!
+      pivot.position.y = remoteWandRef.current.active ? 0.05 : 0.05 + Math.sin(elapsed * 1.4) * 0.016;
       pivot.rotation.y = modelYaw;
       pivot.updateMatrixWorld(true);
 
       if (!st.locked) {
         if (remoteWandRef.current.active) {
           targetNormal.copy(remoteWandRef.current.normal);
-          currentDepth += (remoteWandRef.current.depth - currentDepth) * 0.28;
+          // Crisp 0.72 direct tracking — zero rubber-band lag!
+          currentDepth += (remoteWandRef.current.depth - currentDepth) * 0.72;
         } else {
           const tx = gyroTiltRef.current.active ? gyroTiltRef.current.x : st.tiltX;
           const tz = gyroTiltRef.current.active ? gyroTiltRef.current.z : st.tiltZ;
           euler.set(THREE.MathUtils.degToRad(tx), 0, THREE.MathUtils.degToRad(tz), 'XYZ');
           targetNormal.set(0, -1, 0).applyEuler(euler).normalize();
-          currentDepth += (st.depth - currentDepth) * 0.22;
+          currentDepth += (st.depth - currentDepth) * 0.45;
         }
-        currentNormal.lerp(targetNormal, 0.24).normalize();
+        currentNormal.lerp(targetNormal, 0.72).normalize();
       }
 
       const palIdx = st.palette === 'thermal' ? 1 : st.palette === 'xray' ? 2 : 0;

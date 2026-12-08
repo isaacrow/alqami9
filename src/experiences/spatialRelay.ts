@@ -26,6 +26,8 @@ export interface PhoneSpatialPacket {
   explode?: number;
   locked?: boolean;
   palette?: RelayPalette;
+  /** Physical blade orientation: 'front' (phone screen pushes front-to-back) or 'top' (horizontal MRI slice) */
+  bladeMode?: 'front' | 'top';
   /** Optional compact JPEG frame (disabled by default so monitor never mirrors phone cam!) */
   camFrame?: string;
 }
@@ -256,6 +258,8 @@ export class SpatialRelayClient {
 
   publish(pkt: PhoneSpatialPacket) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.connected) return;
+    // Backpressure guard: drop intermediate pose ticks if socket buffer is backed up (prevents lag buildup!)
+    if (pkt.t === 'pose' && this.ws.bufferedAmount > 512) return;
     try {
       this.ws.send(buildPublish(this.phoneTopic, JSON.stringify(pkt)));
     } catch {
@@ -312,6 +316,28 @@ let activeHostRelay: SpatialRelayClient | null = null;
 let activeBrokerIdx = 0;
 let staleTimer: number | null = null;
 
+type SpatialPhoneListener = (connected: boolean, pkt: PhoneSpatialPacket | null) => void;
+const phoneListeners = new Set<SpatialPhoneListener>();
+
+/** Zero-allocation direct subscription for 60Hz phone spatial poses (skips DOM CustomEvent overhead). */
+export function subscribeSpatialPhone(cb: SpatialPhoneListener): () => void {
+  phoneListeners.add(cb);
+  return () => {
+    phoneListeners.delete(cb);
+  };
+}
+
+function notifyPhoneListeners(connected: boolean, pkt: PhoneSpatialPacket | null) {
+  for (const cb of phoneListeners) {
+    try {
+      cb(connected, pkt);
+    } catch {
+      /* ignore listener errors */
+    }
+  }
+  window.dispatchEvent(new CustomEvent('alqami:spatial-phone', { detail: { connected, pkt } }));
+}
+
 function buildPairUrl(roomId: string, brokerIdx: number): string {
   const u = new URL(window.location.href);
   u.searchParams.set('wand', roomId);
@@ -359,7 +385,7 @@ export function startDesktopSpatialHost(
       const url = buildPairUrl(roomId, activeBrokerIdx);
       if (pkt.t === 'bye') {
         sharedPhoneState.connected = false;
-        window.dispatchEvent(new CustomEvent('alqami:spatial-phone', { detail: { connected: false, pkt: null } }));
+        notifyPhoneListeners(false, null);
         onStatus({ state: 'waiting', roomId, url });
         return;
       }
@@ -378,13 +404,13 @@ export function startDesktopSpatialHost(
         });
         if (!wasConnected) onStatus({ state: 'connected', roomId, url });
       }
-      window.dispatchEvent(new CustomEvent('alqami:spatial-phone', { detail: { connected: true, pkt } }));
+      notifyPhoneListeners(true, pkt);
 
       if (staleTimer !== null) window.clearTimeout(staleTimer);
       staleTimer = window.setTimeout(() => {
         if (performance.now() - sharedPhoneState.lastUpdated > 12000) {
           sharedPhoneState.connected = false;
-          window.dispatchEvent(new CustomEvent('alqami:spatial-phone', { detail: { connected: false, pkt: null } }));
+          notifyPhoneListeners(false, null);
           onStatus({ state: 'waiting', roomId, url });
         }
       }, 13000);
@@ -401,5 +427,5 @@ export function stopDesktopSpatialHost() {
   sharedPhoneState.roomId = null;
   sharedPhoneState.lastPacket = null;
   sharedPhoneState.lastCamFrame = null;
-  window.dispatchEvent(new CustomEvent('alqami:spatial-phone', { detail: { connected: false, pkt: null } }));
+  notifyPhoneListeners(false, null);
 }

@@ -28,6 +28,7 @@ import {
   RelayPalette,
   sharedPhoneState,
   startDesktopSpatialHost,
+  subscribeSpatialPhone,
 } from './spatialRelay';
 
 interface PresetModel {
@@ -471,20 +472,20 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
       applyPacket(sharedPhoneState.lastPacket);
     }
 
-    const onSpatialPhone = (e: Event) => {
-      const detail = (e as CustomEvent<{ connected: boolean; pkt: PhoneSpatialPacket | null }>).detail;
-      if (!detail?.connected) {
-        remoteWandRef.current.active = false;
-        setPairStatus('waiting');
+    return subscribeSpatialPhone((connected, pkt) => {
+      if (!connected) {
+        if (remoteWandRef.current.active) {
+          remoteWandRef.current.active = false;
+          setPairStatus('waiting');
+        }
         return;
       }
-      setPairStatus('connected');
-      setQrOpen(false);
-      if (detail.pkt) applyPacket(detail.pkt);
-    };
-
-    window.addEventListener('alqami:spatial-phone', onSpatialPhone);
-    return () => window.removeEventListener('alqami:spatial-phone', onSpatialPhone);
+      if (!remoteWandRef.current.active) {
+        setPairStatus('connected');
+        setQrOpen(false);
+      }
+      if (pkt) applyPacket(pkt);
+    });
   }, []);
 
   // Toggle Desktop Webcam Head-Tracking (or Phone Live Rear Camera)

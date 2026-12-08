@@ -41,6 +41,7 @@ import {
   publishDesktopModelState,
   sharedPhoneState,
   startDesktopSpatialHost,
+  subscribeSpatialPhone,
 } from './spatialRelay';
 
 type SliceAxis = 'y' | 'x' | 'z' | 'diag' | 'cam';
@@ -361,33 +362,42 @@ const GLB_FALSE_FRAG = /* glsl */ `
   }
 `;
 
-// Solid Stencil Cross-Section Cap Shader: renders a TRUE SOLID filled interior cut face on ANY .glb artifact!
+// Solid Stencil Cross-Section Cap Shader: high-contrast CT/MRI & museum tomography interior (never blown-out white!)
 const SOLID_CAP_FRAG = /* glsl */ `
   precision highp float;
-  uniform int uStyleMode; // 0 = PBR realistic bone/stone/metal interior, 1 = MRI, 2 = X-Ray
+  uniform int uStyleMode; // 0 = PBR museum CT mineral/bronze tomography, 1 = MRI, 2 = X-Ray
   uniform float uCutFlash;
   varying vec3 vWorldPos;
 
   void main() {
     float r = length(vWorldPos.xyz);
-    float rings = sin(r * 22.0) * 0.5 + 0.5;
-    float grain = sin(vWorldPos.x * 24.0 + cos(vWorldPos.y * 21.0)) * cos(vWorldPos.z * 23.0) * 0.5 + 0.5;
-    float v = clamp(0.32 + rings * 0.32 + grain * 0.36, 0.0, 1.0);
+    float rings = sin(r * 28.0) * 0.5 + 0.5;
+    float fineStrata = sin(vWorldPos.y * 42.0 + sin(vWorldPos.x * 16.0) * 1.4) * 0.5 + 0.5;
+    float grain = sin(vWorldPos.x * 30.0 + cos(vWorldPos.y * 26.0)) * cos(vWorldPos.z * 28.0) * 0.5 + 0.5;
+    float cortex = smoothstep(0.28, 0.62, r);
+    float v = clamp(0.18 + rings * 0.28 + fineStrata * 0.24 + grain * 0.18 + cortex * 0.22, 0.0, 1.0);
+    // Subtle dark millimeter CT micro-grid for instant depth perception
+    float gx = abs(fract(vWorldPos.x * 12.0) - 0.5);
+    float gy = abs(fract(vWorldPos.y * 12.0) - 0.5);
+    float gridLine = smoothstep(0.46, 0.495, max(gx, gy));
 
     vec3 col;
     if (uStyleMode == 1) {
-      vec3 c0 = vec3(0.06, 0.36, 0.92);
-      vec3 c1 = vec3(0.08, 0.88, 0.66);
-      vec3 c2 = vec3(0.98, 0.96, 0.28);
+      vec3 c0 = vec3(0.05, 0.16, 0.54);
+      vec3 c1 = vec3(0.04, 0.62, 0.58);
+      vec3 c2 = vec3(0.92, 0.84, 0.22);
       col = v < 0.5 ? mix(c0, c1, v * 2.0) : mix(c1, c2, (v - 0.5) * 2.0);
     } else if (uStyleMode == 2) {
-      col = mix(vec3(0.06, 0.52, 0.86), vec3(0.96, 1.0, 1.0), v);
+      col = mix(vec3(0.04, 0.18, 0.38), vec3(0.45, 0.86, 0.96), v);
     } else {
-      // Realistic solid museum artifact cross-section (warm carved stone/ceramic/ivory core like SLICE-AR 2.0!)
-      col = mix(vec3(0.76, 0.70, 0.60), vec3(0.94, 0.90, 0.82), v);
+      // High-contrast museum artifact CT cross-section (charcoal core -> warm antique bronze/stone strata -> bright cortical rim)
+      vec3 core = vec3(0.10, 0.12, 0.16);
+      vec3 mid  = vec3(0.38, 0.31, 0.23);
+      vec3 rim  = vec3(0.68, 0.58, 0.43);
+      col = v < 0.55 ? mix(core, mid, v / 0.55) : mix(mid, rim, (v - 0.55) / 0.45);
     }
-    // Velocity-reactive cyan-white energy flash when actively sweeping the slice blade!
-    col += vec3(0.55, 0.92, 1.0) * uCutFlash * 0.55;
+    col = mix(col, col * 1.28 + vec3(0.04, 0.12, 0.16), gridLine * 0.32);
+    col += vec3(0.24, 0.68, 0.82) * uCutFlash * 0.24;
     gl_FragColor = vec4(col, 0.99);
   }
 `;
@@ -813,23 +823,25 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       applyPkt(sharedPhoneState.lastPacket);
     }
 
-    const onSpatialPhone = (e: Event) => {
-      const detail = (e as CustomEvent<{ connected: boolean; pkt: PhoneSpatialPacket | null }>).detail;
-      if (!detail?.connected) {
-        remotePhoneRef.current.active = false;
-        setPhoneConnected(false);
+    const unsub = subscribeSpatialPhone((connected, pkt) => {
+      if (!connected) {
+        if (remotePhoneRef.current.active) {
+          remotePhoneRef.current.active = false;
+          setPhoneConnected(false);
+        }
         return;
       }
-      setPhoneConnected(true);
-      // Automatically engage Out-of-Screen 3D Hologram Window on Desktop monitor (exact MRI video setup!)
-      setWindow3dOn(true);
-      setQrOpen(false);
-      if (detail.pkt) applyPkt(detail.pkt);
-    };
+      if (!remotePhoneRef.current.active) {
+        setPhoneConnected(true);
+        // Automatically engage Out-of-Screen 3D Hologram Window on Desktop monitor (exact MRI video setup!)
+        setWindow3dOn(true);
+        setQrOpen(false);
+      }
+      if (pkt) applyPkt(pkt);
+    });
 
-    window.addEventListener('alqami:spatial-phone', onSpatialPhone);
     return () => {
-      window.removeEventListener('alqami:spatial-phone', onSpatialPhone);
+      unsub();
       stopLiveCamera(arStreamRef.current, arVideoRef.current);
       stopLiveCamera(sensorStreamRef.current, sensorVideoRef.current);
       micStreamRef.current?.getTracks().forEach((tr) => tr.stop());

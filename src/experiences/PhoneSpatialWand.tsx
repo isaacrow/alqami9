@@ -236,18 +236,27 @@ const SOLID_CAP_FRAG = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
     float r = length(vWorldPos.xyz);
-    float rings = sin(r * 22.0) * 0.5 + 0.5;
-    float grain = sin(vWorldPos.x * 24.0 + cos(vWorldPos.y * 21.0)) * cos(vWorldPos.z * 23.0) * 0.5 + 0.5;
-    float v = clamp(0.32 + rings * 0.32 + grain * 0.36, 0.0, 1.0);
+    float rings = sin(r * 28.0) * 0.5 + 0.5;
+    float fineStrata = sin(vWorldPos.y * 42.0 + sin(vWorldPos.x * 16.0) * 1.4) * 0.5 + 0.5;
+    float grain = sin(vWorldPos.x * 30.0 + cos(vWorldPos.y * 26.0)) * cos(vWorldPos.z * 28.0) * 0.5 + 0.5;
+    float cortex = smoothstep(0.28, 0.62, r);
+    float v = clamp(0.18 + rings * 0.28 + fineStrata * 0.24 + grain * 0.18 + cortex * 0.22, 0.0, 1.0);
+    float gx = abs(fract(vWorldPos.x * 12.0) - 0.5);
+    float gy = abs(fract(vWorldPos.y * 12.0) - 0.5);
+    float gridLine = smoothstep(0.46, 0.495, max(gx, gy));
     vec3 col;
     if (uStyleMode == 1) {
-      col = v < 0.5 ? mix(vec3(0.06, 0.36, 0.92), vec3(0.08, 0.88, 0.66), v * 2.0) : mix(vec3(0.08, 0.88, 0.66), vec3(0.98, 0.96, 0.28), (v - 0.5) * 2.0);
+      col = v < 0.5 ? mix(vec3(0.05, 0.16, 0.54), vec3(0.04, 0.62, 0.58), v * 2.0) : mix(vec3(0.04, 0.62, 0.58), vec3(0.92, 0.84, 0.22), (v - 0.5) * 2.0);
     } else if (uStyleMode == 2) {
-      col = mix(vec3(0.06, 0.52, 0.86), vec3(0.96, 1.0, 1.0), v);
+      col = mix(vec3(0.04, 0.18, 0.38), vec3(0.45, 0.86, 0.96), v);
     } else {
-      col = mix(vec3(0.76, 0.70, 0.60), vec3(0.94, 0.90, 0.82), v);
+      vec3 core = vec3(0.10, 0.12, 0.16);
+      vec3 mid  = vec3(0.38, 0.31, 0.23);
+      vec3 rim  = vec3(0.68, 0.58, 0.43);
+      col = v < 0.55 ? mix(core, mid, v / 0.55) : mix(mid, rim, (v - 0.55) / 0.45);
     }
-    col += vec3(0.55, 0.92, 1.0) * uCutFlash * 0.55;
+    col = mix(col, col * 1.28 + vec3(0.04, 0.12, 0.16), gridLine * 0.32);
+    col += vec3(0.24, 0.68, 0.82) * uCutFlash * 0.24;
     gl_FragColor = vec4(col, 0.99);
   }
 `;
@@ -281,7 +290,8 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
   const [status, setStatus] = useState<'ready' | 'connecting' | 'live'>('ready');
   const [camActive, setCamActive] = useState(false);
   const [autoProximity, setAutoProximity] = useState(true);
-  const [depth, setDepth] = useState(0.24);
+  const [bladeMode, setBladeMode] = useState<'front' | 'top'>('front');
+  const [depth, setDepth] = useState(0.32);
   const [locked, setLocked] = useState(false);
   const [palette, setPalette] = useState<RelayPalette>('mri');
   const [hz, setHz] = useState(0);
@@ -292,49 +302,80 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
   const relayRef = useRef<SpatialRelayClient | null>(null);
 
   const liveRef = useRef({
-    nx: 0,
-    ny: -0.94,
-    nz: -0.34,
-    depth: 0.24,
-    manualOffset: 0.24,
+    nx: 0.22,
+    ny: -0.32,
+    nz: -0.92,
+    depth: 0.36,
+    manualOffset: 0.36,
+    accelOffset: 0,
+    proxOffset: 0,
     baseCoverage: null as number | null,
     viewX: 0,
     viewY: 0,
     viewZ: 1.0,
     yawRad: 0,
-    pitchRad: 0.14,
+    manualYaw: 0,
+    pitchRad: 0.12,
     rollRad: 0,
     accelVelZ: 0,
     explode: 0.18,
     locked: false,
+    bladeMode: 'front' as 'front' | 'top',
     palette: 'mri' as RelayPalette,
     style: style as RelayStyle,
     autoProximity: true,
     sentCount: 0,
+    lastSentSig: '',
+    prevDepthSign: 1,
   });
   liveRef.current.locked = locked;
+  liveRef.current.bladeMode = bladeMode;
   liveRef.current.palette = palette;
   liveRef.current.style = style;
   liveRef.current.autoProximity = autoProximity;
 
   const baseOrientRef = useRef<{ a: number; b: number; g: number } | null>(null);
 
-  const publishNow = useCallback(() => {
+  const recomputeDepth = useCallback(() => {
+    const s = liveRef.current;
+    const next = THREE.MathUtils.clamp(s.manualOffset + s.accelOffset + s.proxOffset, -0.78, 0.78);
+    // Subtle physical haptic tick as your phone passes through the exact center of the frozen statue
+    const sign = next >= 0 ? 1 : -1;
+    if (sign !== s.prevDepthSign && Math.abs(next) < 0.12) {
+      s.prevDepthSign = sign;
+      try { navigator.vibrate?.(4); } catch { /* ignore */ }
+    }
+    s.depth = next;
+  }, []);
+
+  const publishNow = useCallback((force = false) => {
     const relay = relayRef.current;
     if (!relay?.connected) return;
     const s = liveRef.current;
+    const nx = Number(s.nx.toFixed(3));
+    const ny = Number(s.ny.toFixed(3));
+    const nz = Number(s.nz.toFixed(3));
+    const d = Number(s.depth.toFixed(3));
+    const vx = Number(s.viewX.toFixed(3));
+    const vy = Number(s.viewY.toFixed(3));
+    const vz = Number(s.viewZ.toFixed(3));
+    const ex = Number(s.explode.toFixed(2));
+    const sig = `${nx},${ny},${nz},${d},${vx},${vy},${vz},${ex},${s.locked ? 1 : 0},${s.palette},${s.bladeMode}`;
+    if (!force && sig === s.lastSentSig) return;
+    s.lastSentSig = sig;
     const pkt: PhoneSpatialPacket = {
       t: 'pose',
-      nx: Number(s.nx.toFixed(3)),
-      ny: Number(s.ny.toFixed(3)),
-      nz: Number(s.nz.toFixed(3)),
-      depth: Number(s.depth.toFixed(3)),
-      viewX: Number(s.viewX.toFixed(3)),
-      viewY: Number(s.viewY.toFixed(3)),
-      viewZ: Number(s.viewZ.toFixed(3)),
-      explode: Number(s.explode.toFixed(2)),
+      nx,
+      ny,
+      nz,
+      depth: d,
+      viewX: vx,
+      viewY: vy,
+      viewZ: vz,
+      explode: ex,
       locked: s.locked,
       palette: s.palette,
+      bladeMode: s.bladeMode,
     };
     relay.publish(pkt);
     s.sentCount++;
@@ -342,17 +383,27 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
 
   const recenterZero = useCallback(() => {
     baseOrientRef.current = null;
-    liveRef.current.baseCoverage = null;
-    liveRef.current.manualOffset = 0.24;
-    liveRef.current.depth = 0.24;
-    liveRef.current.viewX = 0;
-    liveRef.current.viewY = 0;
-    liveRef.current.viewZ = 1.0;
-    liveRef.current.yawRad = 0;
-    liveRef.current.pitchRad = 0.16;
-    liveRef.current.rollRad = 0;
-    setDepth(0.24);
-    publishNow();
+    const s = liveRef.current;
+    s.baseCoverage = null;
+    s.manualOffset = 0.32;
+    s.accelOffset = 0;
+    s.proxOffset = 0;
+    s.accelVelZ = 0;
+    s.depth = 0.32;
+    s.manualYaw = 0;
+    s.viewX = 0;
+    s.viewY = 0;
+    s.viewZ = 1.0;
+    s.yawRad = 0;
+    s.pitchRad = 0.12;
+    s.rollRad = 0;
+    if (s.bladeMode === 'front') {
+      s.nx = 0.22; s.ny = -0.32; s.nz = -0.92;
+    } else {
+      s.nx = 0; s.ny = -0.94; s.nz = -0.34;
+    }
+    setDepth(0.32);
+    publishNow(true);
   }, [publishNow]);
 
   // 1. Connect immediately over zero-NAT WSS & subscribe to Desktop model/style updates!
@@ -367,15 +418,16 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
           setStatus('live');
           relay.publish({
             t: 'hello',
-            nx: 0,
-            ny: -0.94,
-            nz: -0.34,
-            depth: 0.24,
+            nx: liveRef.current.nx,
+            ny: liveRef.current.ny,
+            nz: liveRef.current.nz,
+            depth: liveRef.current.depth,
             viewX: 0,
             viewY: 0,
             viewZ: 1.0,
             locked: false,
             palette: 'mri',
+            bladeMode: liveRef.current.bladeMode,
           });
         },
         onHostSync: (sync: HostModelSyncPacket) => {
@@ -441,24 +493,28 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       const db = e.beta - b.b;
       const dg = e.gamma - b.g;
 
-      // Exact physical phone blade plane normal (model stays FROZEN; phone blade tilts through it!)
+      // Exact physical phone blade plane normal (model stays FROZEN; phone screen blade cuts straight through!)
       euler.set(
         THREE.MathUtils.degToRad(db * 1.15),
-        THREE.MathUtils.degToRad(da * 0.45),
+        THREE.MathUtils.degToRad(da * 0.55),
         THREE.MathUtils.degToRad(-dg * 1.15),
         'YXZ'
       );
-      vec.set(0, -1, 0).applyEuler(euler).normalize();
+      if (liveRef.current.bladeMode === 'front') {
+        vec.set(0.22, -0.32, -0.92).normalize().applyEuler(euler).normalize();
+      } else {
+        vec.set(0, -1, 0).applyEuler(euler).normalize();
+      }
       liveRef.current.nx = vec.x;
       liveRef.current.ny = vec.y;
       liveRef.current.nz = vec.z;
 
       // Phone camera perspective looks around the STOPPED stationary 3D model
-      liveRef.current.yawRad = THREE.MathUtils.degToRad(-da) * 0.88;
-      liveRef.current.pitchRad = THREE.MathUtils.clamp(0.14 + THREE.MathUtils.degToRad(db) * 0.72, -1.15, 1.15);
+      liveRef.current.yawRad = THREE.MathUtils.degToRad(-da) * 0.88 + liveRef.current.manualYaw;
+      liveRef.current.pitchRad = THREE.MathUtils.clamp(0.12 + THREE.MathUtils.degToRad(db) * 0.72, -1.15, 1.15);
       liveRef.current.rollRad = THREE.MathUtils.clamp(THREE.MathUtils.degToRad(-dg) * 0.45, -0.75, 0.75);
 
-      liveRef.current.viewX = THREE.MathUtils.clamp(-da / 34 + dg / 60, -1, 1);
+      liveRef.current.viewX = THREE.MathUtils.clamp(-da / 34 + dg / 60 + liveRef.current.manualYaw * 0.65, -1, 1);
       liveRef.current.viewY = THREE.MathUtils.clamp(db / 36, -1, 1);
       liveRef.current.explode = THREE.MathUtils.clamp(Math.abs(dg) / 55, 0, 1);
 
@@ -469,7 +525,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       }
     };
 
-    // Real physical forward/backward phone thrust (DeviceMotion acceleration.z) -> INSTANT push-through-model response!
+    // Real physical forward/backward phone thrust (DeviceMotion acceleration.z) -> INSTANT push-through-model!
     let lastMotionT = performance.now();
     const onMotion = (e: DeviceMotionEvent) => {
       if (!liveRef.current.autoProximity || liveRef.current.locked) return;
@@ -478,13 +534,16 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       const now = performance.now();
       const dt = Math.min(0.05, (now - lastMotionT) * 0.001);
       lastMotionT = now;
-      // Deadzone filter tiny hand tremor, integrate real forward/back phone motion straight into slice depth!
-      const cleanAz = Math.abs(az) > 0.35 ? az : 0;
-      liveRef.current.accelVelZ = liveRef.current.accelVelZ * 0.84 + cleanAz * dt * 0.65;
-      if (Math.abs(liveRef.current.accelVelZ) > 0.004) {
-        const nextD = THREE.MathUtils.clamp(liveRef.current.depth - liveRef.current.accelVelZ * 0.42, -0.78, 0.78);
-        liveRef.current.depth = nextD;
-        liveRef.current.manualOffset = nextD;
+      // Deadzone filter tiny hand tremor, integrate real forward/back phone motion straight into accelOffset!
+      const cleanAz = Math.abs(az) > 0.30 ? az : 0;
+      liveRef.current.accelVelZ = liveRef.current.accelVelZ * 0.82 + cleanAz * dt * 0.78;
+      if (Math.abs(liveRef.current.accelVelZ) > 0.003) {
+        liveRef.current.accelOffset = THREE.MathUtils.clamp(
+          liveRef.current.accelOffset - liveRef.current.accelVelZ * 0.48,
+          -0.85,
+          0.85
+        );
+        recomputeDepth();
         if (now - lastPoseSent >= 16) {
           lastPoseSent = now;
           publishNow();
@@ -495,7 +554,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     window.addEventListener('deviceorientation', onOrient);
     window.addEventListener('devicemotion', onMotion);
 
-    // Lightweight 32x24 @ 20Hz optical monitor-proximity sensor (zero GPU stall on mobile!)
+    // Lightweight 32x24 @ 20Hz optical monitor-proximity sensor (zero conflict with accelOffset or touch drag!)
     const probeCanvas = document.createElement('canvas');
     probeCanvas.width = 32;
     probeCanvas.height = 24;
@@ -532,10 +591,10 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       if (coverage > 0.04) {
         if (liveRef.current.baseCoverage === null) liveRef.current.baseCoverage = coverage;
         const ratio = (coverage - liveRef.current.baseCoverage) / Math.max(0.14, liveRef.current.baseCoverage);
-        const proxDepth = THREE.MathUtils.clamp(liveRef.current.manualOffset - ratio * 0.72, -0.78, 0.78);
-        // Fast crisp blend (0.48 instead of sluggish 0.18!)
-        liveRef.current.depth += (proxDepth - liveRef.current.depth) * 0.48;
-        liveRef.current.viewZ = THREE.MathUtils.clamp(1.0 - ratio * 0.42, 0.58, 1.45);
+        const targetProx = THREE.MathUtils.clamp(-ratio * 0.76, -0.78, 0.78);
+        liveRef.current.proxOffset += (targetProx - liveRef.current.proxOffset) * 0.52;
+        recomputeDepth();
+        liveRef.current.viewZ = THREE.MathUtils.clamp(1.0 - ratio * 0.45, 0.55, 1.45);
 
         const cx = sumX / bright;
         const cy = sumY / bright;
@@ -554,8 +613,8 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       });
     }, 125);
 
-    // Keep smooth 25Hz heartbeat sync
-    const hb = window.setInterval(() => publishNow(), 40);
+    // Lightweight 5Hz keepalive (dirty-checked 60Hz poses fire instantly whenever moving!)
+    const hb = window.setInterval(() => publishNow(true), 200);
     return () => {
       cancelAnimationFrame(rafId);
       window.clearInterval(hb);
@@ -563,7 +622,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       window.removeEventListener('deviceorientation', onOrient);
       window.removeEventListener('devicemotion', onMotion);
     };
-  }, [publishNow]);
+  }, [publishNow, recomputeDepth]);
 
   // 4. REAL LIVE 3D WEBGL AR THROUGH-MODEL ENGINE RIGHT ON THE PHONE SCREEN!
   useEffect(() => {
@@ -573,7 +632,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     const w = container.clientWidth || 390;
     const h = container.clientHeight || 844;
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(46, w / h, 0.05, 50);
+    const camera = new THREE.PerspectiveCamera(52, w / h, 0.05, 50);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -738,11 +797,12 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
 
     const invM = new THREE.Matrix4();
     const zVec = new THREE.Vector3(0, 0, 1);
-    const curN = new THREE.Vector3(0, -0.94, -0.34);
-    const tgtN = new THREE.Vector3(0, -0.94, -0.34);
+    const curN = new THREE.Vector3(liveRef.current.nx, liveRef.current.ny, liveRef.current.nz).normalize();
+    const tgtN = curN.clone();
     const clock = new THREE.Clock();
-    let curDepth = 0.24;
-    let prevDepth = 0.24;
+    let curDepth = liveRef.current.depth;
+    let prevDepth = curDepth;
+    let curDist = 1.65;
     let cutFlash = 0;
     let lastStyle: RelayStyle = 'pbr';
     let rafId = 0;
@@ -752,24 +812,26 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       const dt = Math.min(0.05, clock.getDelta());
       const s = liveRef.current;
 
-      // MODEL STAYS 100% STOPPED AT (0,0,0)! Your phone physically moves forward INTO & THROUGH it!
-      // Deeper slice (lower depth) brings camera physically closer so you walk straight through the solid sculpture!
-      const depthFactor = THREE.MathUtils.clamp(0.75 + (s.depth + 0.78) * 0.72, 0.78, 2.35);
-      const dist = THREE.MathUtils.clamp(depthFactor * s.viewZ, 0.95, 2.85);
+      if (!s.locked) {
+        tgtN.set(s.nx, s.ny, s.nz).normalize();
+        // Ultra-snappy 0.85 direct tracking — zero sluggish rubber-band lag!
+        curN.lerp(tgtN, 0.85).normalize();
+        curDepth += (s.depth - curDepth) * 0.85;
+      }
+
+      // MODEL STAYS 100% STOPPED AT (0,0,0)! Your phone physically moves closer & slices right through it!
+      // Portrait-calibrated 1.55..2.65 AR framing keeps the full sculpted exterior + crisp CT cross-section visible!
+      const depthFactor = THREE.MathUtils.clamp(1.55 + (curDepth + 0.78) * 0.70, 1.55, 2.65);
+      const targetDist = THREE.MathUtils.clamp(depthFactor * s.viewZ, 1.45, 2.95);
+      curDist += (targetDist - curDist) * 0.45;
+      const totalYaw = s.yawRad;
       camera.position.set(
-        Math.sin(s.yawRad) * Math.cos(s.pitchRad) * dist,
-        Math.sin(s.pitchRad) * dist,
-        Math.cos(s.yawRad) * Math.cos(s.pitchRad) * dist
+        Math.sin(totalYaw) * Math.cos(s.pitchRad) * curDist,
+        Math.sin(s.pitchRad) * curDist,
+        Math.cos(totalYaw) * Math.cos(s.pitchRad) * curDist
       );
       camera.lookAt(0, 0, 0);
       camera.rotateZ(s.rollRad);
-
-      if (!s.locked) {
-        tgtN.set(s.nx, s.ny, s.nz).normalize();
-        // Crisp 0.72 direct tracking — zero sluggish rubber-band lag!
-        curN.lerp(tgtN, 0.72).normalize();
-        curDepth += (s.depth - curDepth) * 0.72;
-      }
 
       const speed = Math.abs(curDepth - prevDepth) / Math.max(0.016, dt);
       prevDepth = curDepth;
@@ -833,8 +895,14 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     };
   }, [modelId]);
 
-  // Direct vertical swipe anywhere on screen pushes/pulls through the 3D model!
-  const swipeRef = useRef<{ active: boolean; y0: number; d0: number }>({ active: false, y0: 0, d0: 0 });
+  // Direct 2D touch gesture: vertical pushes straight THROUGH the frozen model, horizontal peeks around it (zero React lag!)
+  const swipeRef = useRef<{ active: boolean; x0: number; y0: number; d0: number; yaw0: number }>({
+    active: false,
+    x0: 0,
+    y0: 0,
+    d0: 0,
+    yaw0: 0,
+  });
 
   return (
     <div dir={isAr ? 'rtl' : 'ltr'} className="relative w-full h-full bg-[#050810] text-white overflow-hidden select-none touch-none">
@@ -869,15 +937,23 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
         {/* Transparent Interactive Slicing Reticle Window (push phone closer/further OR swipe up/down!) */}
         <div
           onPointerDown={(e) => {
-            swipeRef.current = { active: true, y0: e.clientY, d0: liveRef.current.manualOffset };
+            swipeRef.current = {
+              active: true,
+              x0: e.clientX,
+              y0: e.clientY,
+              d0: liveRef.current.manualOffset,
+              yaw0: liveRef.current.manualYaw,
+            };
           }}
           onPointerMove={(e) => {
             if (!swipeRef.current.active) return;
-            const dy = (swipeRef.current.y0 - e.clientY) / Math.max(220, window.innerHeight * 0.55);
-            const next = THREE.MathUtils.clamp(swipeRef.current.d0 + dy, -0.78, 0.78);
-            liveRef.current.manualOffset = next;
-            liveRef.current.depth = next;
-            setDepth(Number(next.toFixed(2)));
+            const dy = (swipeRef.current.y0 - e.clientY) / Math.max(200, window.innerHeight * 0.48);
+            const dx = (e.clientX - swipeRef.current.x0) / Math.max(180, window.innerWidth * 0.65);
+            liveRef.current.manualOffset = THREE.MathUtils.clamp(swipeRef.current.d0 + dy, -0.78, 0.78);
+            liveRef.current.manualYaw = THREE.MathUtils.clamp(swipeRef.current.yaw0 + dx * 1.15, -1.25, 1.25);
+            liveRef.current.yawRad = liveRef.current.manualYaw;
+            liveRef.current.viewX = THREE.MathUtils.clamp(liveRef.current.manualYaw * 0.78, -1, 1);
+            recomputeDepth();
             publishNow();
           }}
           onPointerUp={() => { swipeRef.current.active = false; }}
@@ -903,32 +979,51 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
               onChange={(e) => {
                 const v = Number(e.target.value) / 100;
                 liveRef.current.manualOffset = v;
-                liveRef.current.depth = v;
+                liveRef.current.accelOffset = 0;
+                liveRef.current.proxOffset = 0;
+                recomputeDepth();
                 setDepth(v);
-                publishNow();
+                publishNow(true);
               }}
               className="flex-1 accent-white"
             />
-            <span className="font-mono text-[11px] w-8 text-center">{Math.round(depth * 100)}</span>
+            <span className="font-mono text-[11px] w-10 text-center">{Math.round(depth * 100)}</span>
           </div>
 
           <div className="flex gap-1.5">
-            <button onClick={recenterZero} className="flex-1 h-10 alq-glass-pill font-bold text-[11.5px] flex items-center justify-center gap-1">
+            <button onClick={recenterZero} className="flex-1 h-10 alq-glass-pill font-bold text-[11px] flex items-center justify-center gap-1">
               <Crosshair className="w-3.5 h-3.5" />
               <span>{t('تصفير', 'Zero')}</span>
             </button>
             <button
-              onClick={() => setAutoProximity((v) => !v)}
-              className={`flex-1 h-10 font-bold text-[11.5px] flex items-center justify-center ${autoProximity ? 'alq-glass-active' : 'alq-glass-pill'}`}
+              onClick={() => {
+                const next = bladeMode === 'front' ? 'top' : 'front';
+                setBladeMode(next);
+                liveRef.current.bladeMode = next;
+                if (next === 'front') {
+                  liveRef.current.nx = 0.22; liveRef.current.ny = -0.32; liveRef.current.nz = -0.92;
+                } else {
+                  liveRef.current.nx = 0; liveRef.current.ny = -0.94; liveRef.current.nz = -0.34;
+                }
+                publishNow(true);
+              }}
+              className="flex-1 h-10 alq-glass-active font-bold text-[11px] flex items-center justify-center"
             >
-              <span>{t('قرب تلقائي', 'Auto Z')}</span>
+              <span>{bladeMode === 'front' ? t('قطع أمامي', 'Front') : t('قطع علوي', 'Top')}</span>
+            </button>
+            <button
+              onClick={() => setAutoProximity((v) => !v)}
+              className={`flex-1 h-10 font-bold text-[11px] flex items-center justify-center ${autoProximity ? 'alq-glass-active' : 'alq-glass-pill'}`}
+            >
+              <span>{t('تلقائي', 'Auto Z')}</span>
             </button>
             <button
               onClick={() => {
                 const next = !locked;
                 setLocked(next);
                 liveRef.current.locked = next;
-                publishNow();
+                try { navigator.vibrate?.(6); } catch { /* ignore */ }
+                publishNow(true);
               }}
               className={`h-10 w-10 flex items-center justify-center ${locked ? 'alq-glass-active' : 'alq-glass-pill'}`}
               aria-label="Lock"
@@ -941,9 +1036,9 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
                 const next = order[(order.indexOf(palette) + 1) % order.length];
                 setPalette(next);
                 liveRef.current.palette = next;
-                publishNow();
+                publishNow(true);
               }}
-              className="h-10 px-3 alq-glass-pill font-bold text-[11px] uppercase flex items-center gap-1"
+              className="h-10 px-2.5 alq-glass-pill font-bold text-[10.5px] uppercase flex items-center gap-1"
             >
               <Palette className="w-3.5 h-3.5" />
               <span>{palette}</span>

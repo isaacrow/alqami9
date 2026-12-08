@@ -38,6 +38,7 @@ import { spatialSound } from '../utils/spatialSound';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from './arCamera';
 import {
   PhoneSpatialPacket,
+  publishDesktopModelState,
   sharedPhoneState,
   startDesktopSpatialHost,
 } from './spatialRelay';
@@ -484,7 +485,6 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [pairUrl, setPairUrl] = useState<string>('');
   const [phoneConnected, setPhoneConnected] = useState<boolean>(sharedPhoneState.connected);
-  const [phoneCamFrame, setPhoneCamFrame] = useState<string | null>(sharedPhoneState.lastCamFrame);
 
   // ── Feature 2 (Image 3 + TouchDesigner 2-Hand Video): Optical Sensor + CAM + HANDS + Region Bands + 4x2 Slices ──
   const [sensorCamOn, setSensorCamOn] = useState<boolean>(false);
@@ -521,7 +521,6 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
   const sensorVideoRef = useRef<HTMLVideoElement | null>(null);
   const sensorStreamRef = useRef<MediaStream | null>(null);
   const monoCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const phoneImgRef = useRef<HTMLImageElement | null>(null);
 
   const micStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -779,7 +778,12 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     }
   }, [windOn, flashToast, t]);
 
-  // Unified Zero-NAT WSS Phone Spatial Relay listener
+  // Keep connected Phone synced to the EXACT active 3D model & shader style!
+  useEffect(() => {
+    publishDesktopModelState(item.id, visualStyle);
+  }, [item.id, visualStyle]);
+
+  // Unified Zero-NAT WSS Phone Spatial Relay listener (drives out-of-screen 3D slice & perspective — NEVER mirrors phone cam onto desktop!)
   useEffect(() => {
     const applyPkt = (pkt: PhoneSpatialPacket) => {
       remotePhoneRef.current.active = true;
@@ -794,13 +798,12 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       eyeRef.current.tz = THREE.MathUtils.clamp(2.55 * pkt.viewZ, 1.65, 3.6);
       if (typeof pkt.locked === 'boolean') setSliceLocked(pkt.locked);
       if (typeof pkt.explode === 'number' && stateRef.current.holoShellOn) setExplode(pkt.explode);
-      if (pkt.camFrame) setPhoneCamFrame(pkt.camFrame);
     };
 
     if (sharedPhoneState.connected && sharedPhoneState.lastPacket) {
       setPhoneConnected(true);
+      setWindow3dOn(true);
       applyPkt(sharedPhoneState.lastPacket);
-      if (sharedPhoneState.lastCamFrame) setPhoneCamFrame(sharedPhoneState.lastCamFrame);
     }
 
     const onSpatialPhone = (e: Event) => {
@@ -808,10 +811,11 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       if (!detail?.connected) {
         remotePhoneRef.current.active = false;
         setPhoneConnected(false);
-        setPhoneCamFrame(null);
         return;
       }
       setPhoneConnected(true);
+      // Automatically engage Out-of-Screen 3D Hologram Window on Desktop monitor (exact MRI video setup!)
+      setWindow3dOn(true);
       setQrOpen(false);
       if (detail.pkt) applyPkt(detail.pkt);
     };
@@ -1060,7 +1064,6 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       const w = c.width;
       const h = c.height;
       const sv = sensorVideoRef.current;
-      const pImg = phoneImgRef.current;
       if (sensorCamOn && sv && sv.readyState >= 2 && sv.videoWidth > 0) {
         ctx.save();
         ctx.scale(-1, 1);
@@ -1093,11 +1096,6 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
           }
           ctx.restore();
         }
-      } else if (pImg && pImg.complete && pImg.naturalWidth > 0) {
-        ctx.save();
-        ctx.filter = 'grayscale(100%) contrast(135%)';
-        ctx.drawImage(pImg, 0, 0, w, h);
-        ctx.restore();
       } else {
         ctx.fillStyle = '#090d14';
         ctx.fillRect(0, 0, w, h);
@@ -1183,8 +1181,6 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         sy = (v.videoHeight - sh) / 2;
       }
       ctx.drawImage(v, sx, sy, sw, sh, 0, 0, out.width, out.height);
-    } else if (phoneImgRef.current && phoneImgRef.current.complete && phoneImgRef.current.naturalWidth > 0) {
-      ctx.drawImage(phoneImgRef.current, 0, 0, out.width, out.height);
     } else {
       ctx.fillStyle = '#0a0d14';
       ctx.fillRect(0, 0, out.width, out.height);
@@ -2189,18 +2185,8 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         }`}
       />
 
-      {/* Live Connected Phone Camera AR Backdrop (over zero-NAT WSS relay!) */}
-      {!arCameraOn && phoneCamFrame && (
-        <img
-          ref={phoneImgRef}
-          src={phoneCamFrame}
-          alt=""
-          className="absolute inset-0 z-0 w-full h-full object-cover"
-        />
-      )}
-
-      {/* Matte Studio Backdrop when AR & Phone Camera are off */}
-      {!arCameraOn && !phoneCamFrame && (
+      {/* Matte Studio / Deep Hologram Backdrop (Desktop NEVER mirrors remote phone camera!) */}
+      {!arCameraOn && (
         <div
           className="absolute inset-0 z-0 pointer-events-none"
           style={{

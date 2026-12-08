@@ -2,11 +2,13 @@
  * Ultra-reliable zero-NAT-failure Phone <-> Desktop real-time spatial relay
  * using minimal MQTT 3.1.1 over standard TLS WebSocket (WSS).
  *
- * Works across 4G/5G CGNAT, Wi-Fi, iOS Safari, Android Chrome, and Desktop
- * browsers without WebRTC ICE/TURN failures. Connects in ~500ms.
+ * Bi-directional topics:
+ *  - `alqami9/spatial/<roomId>`       (Phone -> Desktop: 30-50Hz 6-DOF slice plane + off-axis perspective)
+ *  - `alqami9/spatial/<roomId>/host`  (Desktop -> Phone: active 3D model ID & shader style sync)
  */
 
 export type RelayPalette = 'mri' | 'thermal' | 'xray';
+export type RelayStyle = 'pbr' | 'mri' | 'xray';
 
 export interface PhoneSpatialPacket {
   t: 'hello' | 'pose' | 'bye';
@@ -24,14 +26,20 @@ export interface PhoneSpatialPacket {
   explode?: number;
   locked?: boolean;
   palette?: RelayPalette;
-  /** Optional compact JPEG data URL from phone live camera for desktop AR passthrough */
+  /** Optional compact JPEG frame (disabled by default so monitor never mirrors phone cam!) */
   camFrame?: string;
 }
 
+export interface HostModelSyncPacket {
+  t: 'model';
+  modelId: string;
+  style: RelayStyle;
+}
+
 const BROKERS = [
-  'wss://broker.hivemq.com:8884/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
   'wss://test.mosquitto.org:8081/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
 ];
 
 const enc = new TextEncoder();
@@ -71,8 +79,8 @@ function concatBytes(parts: Uint8Array[]): Uint8Array {
 
 function buildConnect(clientId: string): Uint8Array {
   const vh = new Uint8Array([
-    0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, // "MQTT"
-    0x04, // Protocol Level 4 (MQTT 3.1.1)
+    0x00, 0x04, 0x4d, 0x51, 0x54, 0x54,
+    0x04, // MQTT 3.1.1
     0x02, // Clean Session
     0x00, 0x3c, // Keep Alive = 60s
   ]);
@@ -113,13 +121,18 @@ export class SpatialRelayClient {
     private readonly callbacks: {
       onReady?: (broker: string, brokerIdx: number) => void;
       onMessage?: (pkt: PhoneSpatialPacket) => void;
+      onHostSync?: (pkt: HostModelSyncPacket) => void;
       onDisconnect?: () => void;
     },
     private readonly startBrokerIdx = 0
   ) {}
 
-  private get topic() {
+  private get phoneTopic() {
     return `alqami9/spatial/${this.roomId}`;
+  }
+
+  private get hostTopic() {
+    return `alqami9/spatial/${this.roomId}/host`;
   }
 
   start() {
@@ -167,7 +180,6 @@ export class SpatialRelayClient {
       while (this.rxBuf.length >= 2) {
         const header = this.rxBuf[0];
         const type = header >> 4;
-        // Decode remaining length varint
         let mult = 1;
         let remLen = 0;
         let pos = 1;
@@ -188,12 +200,14 @@ export class SpatialRelayClient {
         this.rxBuf = this.rxBuf.subarray(pos + remLen);
 
         if (type === 2) {
-          // CONNACK
           opened = true;
           window.clearTimeout(connectTimeout);
           this.connected = true;
           if (this.role === 'host') {
-            ws.send(buildSubscribe(1, this.topic));
+            ws.send(buildSubscribe(1, this.phoneTopic));
+          } else {
+            // Phone subscribes to Desktop model/style updates!
+            ws.send(buildSubscribe(2, this.hostTopic));
           }
           if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
           this.pingTimer = window.setInterval(() => {
@@ -201,16 +215,19 @@ export class SpatialRelayClient {
           }, 25000);
           this.callbacks.onReady?.(url, this.brokerIdx);
         } else if (type === 3) {
-          // PUBLISH
           if (body.length < 2) continue;
           const tLen = (body[0] << 8) | body[1];
+          const topicStr = dec.decode(body.subarray(2, 2 + tLen));
           const qos = (header >> 1) & 0x03;
           const pStart = 2 + tLen + (qos > 0 ? 2 : 0);
           if (pStart > body.length) continue;
           try {
-            const jsonStr = dec.decode(body.subarray(pStart));
-            const pkt = JSON.parse(jsonStr) as PhoneSpatialPacket;
-            this.callbacks.onMessage?.(pkt);
+            const parsed = JSON.parse(dec.decode(body.subarray(pStart)));
+            if (topicStr.endsWith('/host')) {
+              this.callbacks.onHostSync?.(parsed as HostModelSyncPacket);
+            } else {
+              this.callbacks.onMessage?.(parsed as PhoneSpatialPacket);
+            }
           } catch {
             /* ignore malformed */
           }
@@ -240,7 +257,16 @@ export class SpatialRelayClient {
   publish(pkt: PhoneSpatialPacket) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.connected) return;
     try {
-      this.ws.send(buildPublish(this.topic, JSON.stringify(pkt)));
+      this.ws.send(buildPublish(this.phoneTopic, JSON.stringify(pkt)));
+    } catch {
+      /* ignore transient socket error */
+    }
+  }
+
+  publishHostSync(pkt: HostModelSyncPacket) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.connected) return;
+    try {
+      this.ws.send(buildPublish(this.hostTopic, JSON.stringify(pkt)));
     } catch {
       /* ignore transient socket error */
     }
@@ -262,17 +288,14 @@ export class SpatialRelayClient {
   }
 }
 
-/**
- * Shared Desktop-side Spatial Phone State Bus:
- * Once a phone connects via the top Phone QR (or MRI QR), EVERY tab
- * (MRI QR, SLICE-AR, 2-Hand Hologram) receives real-time 50Hz pose + depth + camera frames!
- */
 export interface SharedPhoneState {
   connected: boolean;
   roomId: string | null;
   lastPacket: PhoneSpatialPacket | null;
   lastCamFrame: string | null;
   lastUpdated: number;
+  activeModelId: string;
+  activeStyle: RelayStyle;
 }
 
 export const sharedPhoneState: SharedPhoneState = {
@@ -281,6 +304,8 @@ export const sharedPhoneState: SharedPhoneState = {
   lastPacket: null,
   lastCamFrame: null,
   lastUpdated: 0,
+  activeModelId: 'KFL-KSH-2165',
+  activeStyle: 'pbr',
 };
 
 let activeHostRelay: SpatialRelayClient | null = null;
@@ -291,7 +316,16 @@ function buildPairUrl(roomId: string, brokerIdx: number): string {
   const u = new URL(window.location.href);
   u.searchParams.set('wand', roomId);
   u.searchParams.set('b', String(brokerIdx));
+  u.searchParams.set('model', sharedPhoneState.activeModelId);
+  u.searchParams.set('style', sharedPhoneState.activeStyle);
   return u.toString();
+}
+
+/** Called by Desktop tabs whenever the active 3D model or shader changes so Phone renders the EXACT same 3D model! */
+export function publishDesktopModelState(modelId: string, style: RelayStyle = 'pbr') {
+  sharedPhoneState.activeModelId = modelId;
+  sharedPhoneState.activeStyle = style;
+  activeHostRelay?.publishHostSync({ t: 'model', modelId, style });
 }
 
 export function startDesktopSpatialHost(
@@ -335,8 +369,14 @@ export function startDesktopSpatialHost(
       if (pkt.camFrame) sharedPhoneState.lastCamFrame = pkt.camFrame;
       sharedPhoneState.lastUpdated = performance.now();
 
-      if (!wasConnected) {
-        onStatus({ state: 'connected', roomId, url });
+      if (!wasConnected || pkt.t === 'hello') {
+        // Immediately sync current desktop 3D model & style to the newly connected phone!
+        activeHostRelay?.publishHostSync({
+          t: 'model',
+          modelId: sharedPhoneState.activeModelId,
+          style: sharedPhoneState.activeStyle,
+        });
+        if (!wasConnected) onStatus({ state: 'connected', roomId, url });
       }
       window.dispatchEvent(new CustomEvent('alqami:spatial-phone', { detail: { connected: true, pkt } }));
 

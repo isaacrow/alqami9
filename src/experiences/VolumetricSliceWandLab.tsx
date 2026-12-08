@@ -24,6 +24,7 @@ import { spatialSound } from '../utils/spatialSound';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from './arCamera';
 import {
   PhoneSpatialPacket,
+  publishDesktopModelState,
   RelayPalette,
   sharedPhoneState,
   startDesktopSpatialHost,
@@ -440,6 +441,11 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
 
   const stateRef = useRef({ palette, depth, tiltX, tiltZ, locked });
   stateRef.current = { palette, depth, tiltX, tiltZ, locked };
+
+  // Sync active model & MRI/X-Ray style to Phone AR Slicing Window!
+  useEffect(() => {
+    publishDesktopModelState(selected.id, palette === 'xray' ? 'xray' : 'mri');
+  }, [selected.id, palette]);
 
   // Subscribe to Unified Zero-NAT WSS Spatial Phone Relay (works from top Phone QR OR this tab's QR!)
   useEffect(() => {

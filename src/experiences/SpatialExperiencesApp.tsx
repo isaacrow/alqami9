@@ -10,6 +10,7 @@ import {
   Globe,
   Orbit,
   Scan,
+  Compass,
 } from 'lucide-react';
 import { spatialSound } from '../utils/spatialSound';
 import { PhonePairQRButton } from './PhonePairQRButton';
@@ -22,8 +23,9 @@ const LivingReliefProjector = lazy(() => import('./LivingReliefProjector'));
 const HologramTelemetryLab = lazy(() => import('./HologramTelemetryLab'));
 const LivingCanvasGallery = lazy(() => import('./LivingCanvasGallery'));
 const AlqamiVinylCrateShowcase = lazy(() => import('../components/effects/AlqamiVinylCrateShowcase'));
+const AlqamiSuiteHub = lazy(() => import('./suite/AlqamiSuiteHub'));
 
-export type ExperienceModeId = 'slice-ar' | 'mri-wand' | 'portal' | 'nineveh' | 'telemetry' | 'hokusai' | 'crate';
+export type ExperienceModeId = 'slice-ar' | 'mri-wand' | 'ios-suite' | 'portal' | 'nineveh' | 'telemetry' | 'hokusai' | 'crate';
 
 interface ExperienceTab {
   id: ExperienceModeId;
@@ -35,6 +37,7 @@ interface ExperienceTab {
 const TABS: ExperienceTab[] = [
   { id: 'slice-ar', ar: 'SLICE-AR', en: 'SLICE-AR', Icon: Scissors },
   { id: 'mri-wand', ar: 'MRI QR', en: 'MRI QR', Icon: Scan },
+  { id: 'ios-suite', ar: 'علقمي iOS', en: 'Alqami iOS', Icon: Compass },
   { id: 'portal', ar: 'الغرفة', en: 'Portal', Icon: Sparkles },
   { id: 'nineveh', ar: 'نينوى', en: 'Nineveh', Icon: Droplets },
   { id: 'telemetry', ar: 'اليدين', en: 'Hands', Icon: Activity },
@@ -44,7 +47,7 @@ const TABS: ExperienceTab[] = [
 
 function parseInitialMode(): ExperienceModeId {
   const m = new URLSearchParams(window.location.search).get('mode')?.toLowerCase();
-  if (m === 'slice-ar' || m === 'mri-wand' || m === 'portal' || m === 'nineveh' || m === 'telemetry' || m === 'hokusai' || m === 'crate') {
+  if (m === 'slice-ar' || m === 'mri-wand' || m === 'ios-suite' || m === 'portal' || m === 'nineveh' || m === 'telemetry' || m === 'hokusai' || m === 'crate') {
     return m;
   }
   return 'slice-ar';
@@ -140,6 +143,7 @@ export const SpatialExperiencesApp: React.FC = () => {
             <>
               {mode === 'slice-ar' && <SliceARLab initialArtifactId={artifactId} lang={lang} />}
               {mode === 'mri-wand' && <VolumetricSliceWandLab initialArtifactId={artifactId} lang={lang} />}
+              {mode === 'ios-suite' && <AlqamiSuiteHub lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'portal' && <RoomPortalLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'nineveh' && <LivingReliefProjector lang={lang} />}
               {mode === 'telemetry' && <HologramTelemetryLab initialArtifactId={artifactId} lang={lang} />}

@@ -543,6 +543,7 @@ export const MapTableARLab: React.FC<{
 
     const unfold = () => {
       unfoldT = 0;
+      ar.recenterGyro();
       setPlaced(true);
       spatialSound.playAlqamiChime();
     };
@@ -611,6 +612,8 @@ export const MapTableARLab: React.FC<{
 
     const clock = new THREE.Clock();
     const tmpV = new THREE.Vector3();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const yawQuat = new THREE.Quaternion();
     let lastReticleCheck = 0;
     let rafId = 0;
 
@@ -628,16 +631,26 @@ export const MapTableARLab: React.FC<{
       }
 
       const g = ar.gyroRef.current;
-      const gYaw = st.arActive && g.active ? g.yaw * 0.9 : 0;
-      const gPitch = st.arActive && g.active ? g.pitch * 0.65 : 0;
-      const yaw = orbitYaw + gYaw;
-      const pitch = THREE.MathUtils.clamp(orbitPitch + gPitch, 0.26, 1.42);
-      camera.position.set(
-        Math.sin(yaw) * Math.cos(pitch) * orbitDist,
-        Math.sin(pitch) * orbitDist,
-        Math.cos(yaw) * Math.cos(pitch) * orbitDist
-      );
-      camera.lookAt(focusTarget);
+      if (st.arActive && g.active) {
+        // TRUE World-Locked Tabletop Quaternion AR: map sits on your real table in front of you while your phone looks across it!
+        tableRoot.position.set(0, -0.58, -1.18);
+        tableRoot.rotation.y = orbitYaw * 0.6;
+        camera.position.set(0, 0.12, (orbitDist - 1.48) * 0.45);
+        yawQuat.setFromAxisAngle(yAxis, 0);
+        camera.quaternion.copy(yawQuat).multiply(g.quat);
+      } else {
+        tableRoot.position.set(0, 0, 0);
+        tableRoot.rotation.y = 0;
+        const yaw = orbitYaw;
+        const pitch = THREE.MathUtils.clamp(orbitPitch, 0.26, 1.42);
+        camera.position.set(
+          Math.sin(yaw) * Math.cos(pitch) * orbitDist,
+          Math.sin(pitch) * orbitDist,
+          Math.cos(yaw) * Math.cos(pitch) * orbitDist
+        );
+        camera.lookAt(focusTarget);
+      }
+      camera.updateMatrixWorld(true);
 
       // Center aim reticle live proximity highlight (exact MapTableView.swift track() behavior!)
       const now = performance.now();
@@ -682,14 +695,14 @@ export const MapTableARLab: React.FC<{
   }, [kind, activeFloor, filteredMonuments, roomFilter, isAr]);
 
   return (
-    <div dir={isAr ? 'rtl' : 'ltr'} className="relative w-full h-full bg-[#070a10] text-white overflow-hidden select-none">
+    <div dir={isAr ? 'rtl' : 'ltr'} className={`relative w-full h-full ${ar.arOn ? 'bg-black' : 'bg-[#070a10]'} text-white overflow-hidden select-none`}>
       {/* Layer 0: Live Real AR Camera */}
       <ARCameraVideo videoRef={ar.videoRef} arOn={ar.arOn} mirror={ar.facing === 'user'} />
 
       {/* Layer 1: 3D Tabletop Map Canvas */}
       <div ref={mountRef} className="absolute inset-0 z-10 touch-none" />
 
-      {/* Center Aim Reticle + 1-Tap AR Activation if browser blocked auto-start */}
+      {/* Center Aim Reticle + 1-Tap AR Camera & iOS Motion Activation */}
       <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3">
         {placed ? (
           <div
@@ -700,13 +713,22 @@ export const MapTableARLab: React.FC<{
         ) : (
           <div className="text-3xl font-light text-white drop-shadow">+</div>
         )}
-        {!ar.arOn && (
+        {(!ar.arOn || ar.needsMotionTap) && (
           <button
             onClick={() => void ar.startAR()}
-            className="pointer-events-auto h-10 px-5 alq-glass-active text-[12px] font-extrabold shadow-xl"
+            className="pointer-events-auto h-11 px-5 alq-glass-active text-[12px] font-extrabold shadow-xl"
           >
-            {ar.busy ? '…' : t('اضغط لتفعيل كاميرا AR الحقيقية', 'Tap to Start Real AR Camera')}
+            {ar.busy
+              ? '…'
+              : !ar.arOn
+                ? t('اضغط لتفعيل كاميرا AR الحقيقية', 'Tap to Start Real AR Camera')
+                : t('اضغط لتفعيل حركة 360° AR', 'Tap to Unlock 360° AR Motion')}
           </button>
+        )}
+        {ar.error && (
+          <div className="px-3 py-1 rounded-full bg-black/70 border border-white/25 text-[10.5px] text-amber-200">
+            {ar.error}
+          </div>
         )}
       </div>
 

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
 import { Camera, CameraOff } from 'lucide-react';
 import { spatialSound } from '../../utils/spatialSound';
 import { requestGyroPermission, startLiveCamera, stopLiveCamera } from '../arCamera';
@@ -9,13 +10,43 @@ export interface LiveGyroPose {
   roll: number;
   heading: number;
   active: boolean;
+  /** Gimbal-lock-free 3D phone camera quaternion (zeroed to initial facing direction!) */
+  quat: THREE.Quaternion;
+}
+
+const ZEE = new THREE.Vector3(0, 0, 1);
+const EULER_TMP = new THREE.Euler();
+const Q0_TMP = new THREE.Quaternion();
+const Q1_UPRIGHT = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X (portrait camera faces -Z!)
+const RAW_QUAT = new THREE.Quaternion();
+const BASE_YAW_INV = new THREE.Quaternion();
+const FWD_TMP = new THREE.Vector3();
+
+function computeDeviceQuaternion(alphaDeg: number, betaDeg: number, gammaDeg: number, out: THREE.Quaternion) {
+  const alpha = THREE.MathUtils.degToRad(alphaDeg);
+  const beta = THREE.MathUtils.degToRad(betaDeg);
+  const gamma = THREE.MathUtils.degToRad(gammaDeg);
+  const screenAngle =
+    typeof window !== 'undefined' && window.screen?.orientation?.angle != null
+      ? THREE.MathUtils.degToRad(window.screen.orientation.angle)
+      : 0;
+  EULER_TMP.set(beta, alpha, -gamma, 'YXZ');
+  out.setFromEuler(EULER_TMP);
+  out.multiply(Q1_UPRIGHT);
+  out.multiply(Q0_TMP.setFromAxisAngle(ZEE, -screenAngle));
+}
+
+function isIOSMotionPermissionRequired(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    DeviceOrientationEvent?: { requestPermission?: () => Promise<string> };
+  };
+  return typeof win.DeviceOrientationEvent?.requestPermission === 'function';
 }
 
 /**
- * Reusable "Camera Everywhere" Live AR Backdrop + Gyroscope Hook
- * (inspired by Alqami-build-89.ipa's CameraPicture.swift).
- * Draws the live rear camera behind transparent Three.js / AR HUD canvases,
- * with automatic start attempt + 1-tap AR toggle & iOS gyro permission.
+ * Bulletproof Cross-Platform Real AR Camera + Gimbal-Lock-Free 3D Quaternion Gyro Hook
+ * (works on iPhone Safari, Android Chrome, iPad, and Desktop webcams).
  */
 export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | 'user' = 'environment') {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -24,55 +55,85 @@ export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | '
   const [arOn, setArOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const gyroRef = useRef<LiveGyroPose>({ yaw: 0, pitch: 0, roll: 0, heading: 0, active: false });
-  const baseRef = useRef<{ a: number; b: number; g: number } | null>(null);
+  const [motionLive, setMotionLive] = useState(false);
+  const [needsMotionTap, setNeedsMotionTap] = useState<boolean>(() => isIOSMotionPermissionRequired());
+  const [supportsWebXR, setSupportsWebXR] = useState(false);
+
+  const gyroRef = useRef<LiveGyroPose>({
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+    heading: 0,
+    active: false,
+    quat: new THREE.Quaternion(),
+  });
+  const baseRef = useRef<{ a: number; b: number; g: number; baseYawRad: number | null } | null>(null);
   const startingRef = useRef(false);
 
-  const startAR = useCallback(async (overrideFacing?: 'environment' | 'user') => {
-    if (startingRef.current || !videoRef.current) return false;
-    const targetFacing = overrideFacing ?? facing;
-    startingRef.current = true;
-    setBusy(true);
-    setError(null);
-    // Request iOS gyro/motion permission immediately inside the user gesture!
-    const gyroPromise = requestGyroPermission().catch(() => false);
-    try {
-      stopLiveCamera(streamRef.current, videoRef.current);
-      streamRef.current = null;
-      const { stream } = await startLiveCamera(videoRef.current, targetFacing);
-      await gyroPromise;
-      streamRef.current = stream;
-      baseRef.current = null;
-      gyroRef.current.active = true;
-      setArOn(true);
-      return true;
-    } catch (err) {
-      await gyroPromise;
-      setArOn(false);
-      setError(err instanceof Error ? err.message : 'Camera unavailable');
-      return false;
-    } finally {
-      startingRef.current = false;
-      setBusy(false);
+  useEffect(() => {
+    const nav = navigator as Navigator & { xr?: { isSessionSupported?: (m: string) => Promise<boolean> } };
+    if (nav.xr?.isSessionSupported) {
+      void nav.xr.isSessionSupported('immersive-ar').then((ok) => setSupportsWebXR(Boolean(ok))).catch(() => {});
     }
-  }, [facing]);
+  }, []);
+
+  const recenterGyro = useCallback(() => {
+    baseRef.current = null;
+  }, []);
+
+  const startAR = useCallback(
+    async (overrideFacing?: 'environment' | 'user') => {
+      if (startingRef.current || !videoRef.current) return false;
+      const targetFacing = overrideFacing ?? facing;
+      startingRef.current = true;
+      setBusy(true);
+      setError(null);
+
+      // CRITICAL on iOS Safari: call requestPermission synchronously inside the user tap!
+      const gyroPromise = requestGyroPermission()
+        .then((ok) => {
+          if (ok) setNeedsMotionTap(false);
+          return ok;
+        })
+        .catch(() => false);
+
+      try {
+        stopLiveCamera(streamRef.current, videoRef.current);
+        streamRef.current = null;
+        const { stream } = await startLiveCamera(videoRef.current, targetFacing);
+        await gyroPromise;
+        streamRef.current = stream;
+        baseRef.current = null;
+        setArOn(true);
+        return true;
+      } catch (err) {
+        await gyroPromise;
+        setArOn(false);
+        setError(err instanceof Error ? err.message : 'Camera unavailable');
+        return false;
+      } finally {
+        startingRef.current = false;
+        setBusy(false);
+      }
+    },
+    [facing]
+  );
 
   const stopAR = useCallback(() => {
     stopLiveCamera(streamRef.current, videoRef.current);
     streamRef.current = null;
-    gyroRef.current.active = false;
     baseRef.current = null;
     setArOn(false);
   }, []);
 
   const toggleAR = useCallback(async () => {
     spatialSound.playPinchTap();
-    if (arOn) {
+    if (arOn && !needsMotionTap) {
       stopAR();
     } else {
       await startAR();
     }
-  }, [arOn, startAR, stopAR]);
+  }, [arOn, needsMotionTap, startAR, stopAR]);
 
   const flipCamera = useCallback(async () => {
     spatialSound.playPinchTap();
@@ -81,7 +142,7 @@ export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | '
     await startAR(next);
   }, [facing, startAR]);
 
-  // Attempt automatic camera startup when entering an AR view (with safe delay after previous tab cleanup!)
+  // Auto-start camera when entering an AR view (safe delay so previous tab releases camera cleanly)
   useEffect(() => {
     if (!autoTry) return;
     let cancelled = false;
@@ -95,12 +156,11 @@ export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | '
             return;
           }
           streamRef.current = stream;
-          gyroRef.current.active = true;
           setArOn(true);
           setError(null);
         })
         .catch(() => {
-          /* user can tap the AR button to grant permission via gesture */
+          /* mobile browsers may require direct user tap via CTA button */
         })
         .finally(() => {
           startingRef.current = false;
@@ -115,7 +175,7 @@ export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | '
     };
   }, [autoTry, initialFacing]);
 
-  // Continuous live gyroscope + compass tracking
+  // Continuous live gimbal-lock-free 3D quaternion + compass tracking
   useEffect(() => {
     const onOrient = (e: DeviceOrientationEvent) => {
       const wk = (e as DeviceOrientationEvent & { webkitCompassHeading?: number }).webkitCompassHeading;
@@ -125,21 +185,53 @@ export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | '
         gyroRef.current.heading = (360 - e.alpha) % 360;
       }
       if (e.alpha == null || e.beta == null || e.gamma == null) return;
-      if (!baseRef.current) baseRef.current = { a: e.alpha, b: e.beta, g: e.gamma };
+
+      computeDeviceQuaternion(e.alpha, e.beta, e.gamma, RAW_QUAT);
+
+      if (!baseRef.current) {
+        // Compute initial horizontal forward yaw so AR content ALWAYS opens directly in front of you (-Z)!
+        FWD_TMP.set(0, 0, -1).applyQuaternion(RAW_QUAT);
+        const initYaw = Math.atan2(-FWD_TMP.x, -FWD_TMP.z);
+        baseRef.current = { a: e.alpha, b: e.beta, g: e.gamma, baseYawRad: initYaw };
+      }
       const b = baseRef.current;
       let da = e.alpha - b.a;
       if (da > 180) da -= 360;
       if (da < -180) da += 360;
       gyroRef.current.yaw = (da * Math.PI) / 180;
-      gyroRef.current.pitch = Math.max(-0.9, Math.min(0.9, ((e.beta - b.b) * Math.PI) / 180));
-      gyroRef.current.roll = Math.max(-0.8, Math.min(0.8, ((e.gamma - b.g) * Math.PI) / 180));
-      gyroRef.current.active = true;
+      gyroRef.current.pitch = Math.max(-1.1, Math.min(1.1, ((e.beta - b.b) * Math.PI) / 180));
+      gyroRef.current.roll = Math.max(-0.9, Math.min(0.9, ((e.gamma - b.g) * Math.PI) / 180));
+
+      // Apply horizontal heading zero-offset around world Y axis -> TRUE gimbal-lock-free 360° AR camera!
+      BASE_YAW_INV.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -(b.baseYawRad ?? 0));
+      gyroRef.current.quat.copy(BASE_YAW_INV).multiply(RAW_QUAT);
+
+      if (!gyroRef.current.active) {
+        gyroRef.current.active = true;
+        setMotionLive(true);
+        setNeedsMotionTap(false);
+      }
     };
     window.addEventListener('deviceorientation', onOrient);
     return () => window.removeEventListener('deviceorientation', onOrient);
   }, []);
 
-  return { videoRef, arOn, busy, error, facing, gyroRef, toggleAR, startAR, stopAR, flipCamera };
+  return {
+    videoRef,
+    arOn,
+    busy,
+    error,
+    facing,
+    motionLive,
+    needsMotionTap,
+    supportsWebXR,
+    gyroRef,
+    toggleAR,
+    startAR,
+    stopAR,
+    flipCamera,
+    recenterGyro,
+  };
 }
 
 export const ARCameraVideo: React.FC<{
@@ -153,9 +245,10 @@ export const ARCameraVideo: React.FC<{
     playsInline
     muted
     autoPlay
-    className={`absolute inset-0 z-0 w-full h-full object-cover transition-opacity duration-300 ${
+    style={{ visibility: arOn ? 'visible' : 'hidden' }}
+    className={`absolute inset-0 z-0 w-full h-full object-cover pointer-events-none ${
       mirror ? '-scale-x-100' : ''
-    } ${arOn ? (dim ? 'opacity-85' : 'opacity-100') : 'opacity-0 pointer-events-none'}`}
+    } ${dim ? 'opacity-85' : 'opacity-100'}`}
   />
 );
 

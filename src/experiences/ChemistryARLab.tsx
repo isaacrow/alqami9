@@ -37,11 +37,23 @@ interface FloatingModelNode {
   vel: THREE.Vector3;
   rotY: number;
   rotX: number;
+  rotZ: number;
   scale: number;
+  targetScale: number;
   group: THREE.Group;
   ring: THREE.Mesh;
   grabbedBy: string | null;
   partnerId: number | null;
+}
+
+interface TrackedHand {
+  id: string;
+  nx: number;
+  ny: number;
+  px: number;
+  py: number;
+  pinched: boolean;
+  roll: number;
 }
 
 interface EnergyBond {
@@ -81,13 +93,18 @@ export const ChemistryARLab: React.FC<{
 
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [handsOn, setHandsOn] = useState(true);
+  const [gestureMode, setGestureMode] = useState<'scale-rotate' | 'pull-split'>('scale-rotate');
+  const [liveScaleReadout, setLiveScaleReadout] = useState<number>(1.0);
   const [handState, setHandState] = useState<'loading' | 'ready' | 'tracking' | 'pinching' | 'off'>('loading');
   const [handCount, setHandCount] = useState(0);
   const [labels, setLabels] = useState<FloatingLabel[]>([]);
   const [banner, setBanner] = useState<string | null>(null);
   const [activeCount, setActiveCount] = useState(0);
 
-  const handPinchesRef = useRef<Array<{ id: string; nx: number; ny: number; pinched: boolean }>>([]);
+  const handPinchesRef = useRef<TrackedHand[]>([]);
+  const gestureModeRef = useRef<'scale-rotate' | 'pull-split'>('scale-rotate');
+  gestureModeRef.current = gestureMode;
+  const liveScaleRef = useRef<number>(1.0);
   const isArRef = useRef(isAr);
   isArRef.current = isAr;
   const mirrorRef = useRef(ar.facing === 'user');
@@ -180,7 +197,7 @@ export const ChemistryARLab: React.FC<{
             const lms = res.landmarks || [];
             const mirrored = mirrorRef.current;
 
-            const pinches: Array<{ id: string; nx: number; ny: number; pinched: boolean }> = [];
+            const pinches: TrackedHand[] = [];
             let anyPinch = false;
 
             if (canvas) {
@@ -197,21 +214,30 @@ export const ChemistryARLab: React.FC<{
                   const mapX = (x: number) => (mirrored ? 1 - x : x);
                   const thumb = hand[4];
                   const index = hand[8];
+                  const wrist = hand[0];
+                  const midMcp = hand[9];
                   const dist = Math.hypot(thumb.x - index.x, thumb.y - index.y);
-                  const pinched = dist < 0.085;
+                  const pinched = dist < 0.088;
                   if (pinched) anyPinch = true;
 
                   const mx = mapX((thumb.x + index.x) * 0.5);
                   const my = (thumb.y + index.y) * 0.5;
+                  const roll = Math.atan2(
+                    midMcp.y - wrist.y,
+                    mapX(midMcp.x) - mapX(wrist.x)
+                  );
                   pinches.push({
                     id: `hand-${idx}`,
                     nx: mx * 2 - 1,
                     ny: -(my * 2 - 1),
+                    px: mx,
+                    py: my,
                     pinched,
+                    roll,
                   });
 
                   // Draw sleek glowing Astra hand skeleton!
-                  ctx.strokeStyle = pinched ? 'rgba(45, 212, 191, 0.92)' : 'rgba(255, 255, 255, 0.55)';
+                  ctx.strokeStyle = pinched ? 'rgba(45, 212, 191, 0.94)' : 'rgba(255, 255, 255, 0.58)';
                   ctx.lineWidth = pinched ? 3 : 2;
                   ctx.beginPath();
                   for (const [a, b] of HAND_CONNECTIONS) {
@@ -235,6 +261,39 @@ export const ChemistryARLab: React.FC<{
                     ctx.fill();
                   }
                 });
+
+                // Draw glowing 2-Hand Scale & Rotate Caliper Line when BOTH hands are visible!
+                if (pinches.length === 2 && gestureModeRef.current === 'scale-rotate') {
+                  const h0 = pinches[0];
+                  const h1 = pinches[1];
+                  const x0 = h0.px * cw, y0 = h0.py * ch;
+                  const x1 = h1.px * cw, y1 = h1.py * ch;
+                  ctx.save();
+                  ctx.strokeStyle = '#2dd4bf';
+                  ctx.lineWidth = 3;
+                  ctx.setLineDash([8, 6]);
+                  ctx.beginPath();
+                  ctx.moveTo(x0, y0);
+                  ctx.lineTo(x1, y1);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                  const cx = (x0 + x1) * 0.5;
+                  const cy = (y0 + y1) * 0.5;
+                  const badge = `${liveScaleRef.current.toFixed(2)}×`;
+                  ctx.fillStyle = 'rgba(0,0,0,0.68)';
+                  ctx.beginPath();
+                  ctx.roundRect(cx - 34, cy - 15, 68, 30, 15);
+                  ctx.fill();
+                  ctx.strokeStyle = '#2dd4bf';
+                  ctx.lineWidth = 2;
+                  ctx.stroke();
+                  ctx.fillStyle = '#ffffff';
+                  ctx.font = 'bold 13px ui-monospace, monospace';
+                  ctx.textAlign = 'center';
+                  ctx.textBaseline = 'middle';
+                  ctx.fillText(badge, cx, cy);
+                  ctx.restore();
+                }
               }
             }
 
@@ -389,7 +448,9 @@ export const ChemistryARLab: React.FC<{
         vel: new THREE.Vector3(),
         rotY: 0,
         rotX: 0,
+        rotZ: 0,
         scale: 1,
+        targetScale: 1,
         group,
         ring,
         grabbedBy: null,
@@ -471,10 +532,14 @@ export const ChemistryARLab: React.FC<{
     actionsRef.current = { spawnArtifact, splitActive, clearAll, resetDefault };
     resetDefault();
 
-    // Pointer / Multi-Touch Grab (identical physics to 2-Hand MediaPipe Pinch!)
+    // Pointer / Multi-Touch Grab + 2-Finger Pinch Scale & Mouse Wheel Scale!
     const raycaster = new THREE.Raycaster();
     const dragPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     const ptrDrags = new Map<string, { node: FloatingModelNode; lastX: number; lastY: number }>();
+    const activePtrs = new Map<number, { x: number; y: number }>();
+    let touchPinchStartDist = 0;
+    let touchPinchStartScale = 1;
+    let touchPinchNode: FloatingModelNode | null = null;
 
     const ndcToWorld = (nx: number, ny: number, zPlane: number, out: THREE.Vector3) => {
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
@@ -486,7 +551,7 @@ export const ChemistryARLab: React.FC<{
     const pickNode = (nx: number, ny: number): FloatingModelNode | null => {
       const p = new THREE.Vector3();
       let best: FloatingModelNode | null = null;
-      let bestD = 0.34;
+      let bestD = 0.42;
       for (const n of nodes) {
         p.copy(n.pos).project(camera);
         const d = Math.hypot(p.x - nx, p.y - ny);
@@ -499,12 +564,20 @@ export const ChemistryARLab: React.FC<{
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      renderer.domElement.setPointerCapture(e.pointerId);
+      activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePtrs.size === 2 && nodes.length > 0) {
+        const [a, b] = [...activePtrs.values()];
+        touchPinchStartDist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        touchPinchNode = nodes[0];
+        touchPinchStartScale = touchPinchNode.targetScale;
+        return;
+      }
       const rect = renderer.domElement.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
       const node = pickNode(nx, ny);
       if (!node) return;
-      renderer.domElement.setPointerCapture(e.pointerId);
       const keyId = `ptr-${e.pointerId}`;
       node.grabbedBy = keyId;
       ptrDrags.set(keyId, { node, lastX: e.clientX, lastY: e.clientY });
@@ -512,6 +585,17 @@ export const ChemistryARLab: React.FC<{
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (activePtrs.has(e.pointerId)) {
+        activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (activePtrs.size === 2 && touchPinchNode && touchPinchStartDist > 10) {
+        const [a, b] = [...activePtrs.values()];
+        const curDist = Math.hypot(a.x - b.x, a.y - b.y);
+        const nextScale = THREE.MathUtils.clamp(touchPinchStartScale * (curDist / touchPinchStartDist), 0.45, 2.8);
+        nodes.forEach((n) => { n.targetScale = nextScale; });
+        liveScaleRef.current = nextScale;
+        return;
+      }
       const keyId = `ptr-${e.pointerId}`;
       const drag = ptrDrags.get(keyId);
       if (!drag) return;
@@ -525,12 +609,14 @@ export const ChemistryARLab: React.FC<{
       drag.lastX = e.clientX;
       drag.lastY = e.clientY;
       drag.node.pos.lerp(wp, 0.72);
-      drag.node.rotY += dx * 0.012;
-      drag.node.rotX = THREE.MathUtils.clamp(drag.node.rotX + dy * 0.006, -0.9, 0.9);
+      drag.node.rotY += dx * 0.015;
+      drag.node.rotX = THREE.MathUtils.clamp(drag.node.rotX + dy * 0.01, -1.2, 1.2);
       drag.node.vel.set(0, 0, 0);
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      activePtrs.delete(e.pointerId);
+      if (activePtrs.size < 2) touchPinchNode = null;
       const keyId = `ptr-${e.pointerId}`;
       const drag = ptrDrags.get(keyId);
       if (drag) {
@@ -539,10 +625,20 @@ export const ChemistryARLab: React.FC<{
       }
     };
 
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (nodes.length === 0) return;
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      const next = THREE.MathUtils.clamp(nodes[0].targetScale * factor, 0.45, 2.8);
+      nodes.forEach((n) => { n.targetScale = next; });
+      liveScaleRef.current = next;
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
     const onResize = () => {
       const rw = container.clientWidth || 960;
@@ -561,36 +657,110 @@ export const ChemistryARLab: React.FC<{
     const clock = new THREE.Clock();
     let lastLabelSync = 0;
     let rafId = 0;
+    // Track 2-hand scale & rotate baseline + 1-hand open-palm spin baseline
+    let twoHandBase: { dist: number; angle: number; midX: number; midY: number; baseScale: number; baseRotY: number; baseRotX: number; baseRotZ: number } | null = null;
+    let singleHandPrev: { nx: number; ny: number; roll: number } | null = null;
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.04, clock.getDelta());
       const elapsed = clock.elapsedTime;
 
-      // 1. Live Front-Camera 2-Hand MediaPipe Pinch Grab & Astra Float Movement!
+      // 1. LIVE FRONT-CAMERA HAND GESTURES:
+      //    - 2 Hands (Scale & Rotate mode): spread hands apart -> BIGGER (0.45x..2.8x!), bring closer -> SMALLER, tilt/move -> FULL 3D ROTATE!
+      //    - 1 Hand Pinching: grab, move & 3D spin!
+      //    - 1 Open Hand: wave left/right/up/down -> smooth 360° ROTATE!
+      const hands = handPinchesRef.current;
       const activeHandIds = new Set<string>();
-      for (const hp of handPinchesRef.current) {
-        if (!hp.pinched) continue;
-        activeHandIds.add(hp.id);
-        let held = nodes.find((n) => n.grabbedBy === hp.id) || null;
-        if (!held) {
-          const picked = pickNode(hp.nx, hp.ny);
-          if (picked && !picked.grabbedBy) {
-            picked.grabbedBy = hp.id;
-            held = picked;
-            spatialSound.playPinchTap();
+
+      if (hands.length === 2 && gestureModeRef.current === 'scale-rotate' && nodes.length > 0) {
+        singleHandPrev = null;
+        const h0 = hands[0];
+        const h1 = hands[1];
+        const dist = Math.max(0.06, Math.hypot(h1.px - h0.px, h1.py - h0.py));
+        const angle = Math.atan2(h1.py - h0.py, h1.px - h0.px);
+        const midX = (h0.nx + h1.nx) * 0.5;
+        const midY = (h0.ny + h1.ny) * 0.5;
+
+        if (!twoHandBase) {
+          twoHandBase = {
+            dist,
+            angle,
+            midX,
+            midY,
+            baseScale: nodes[0].targetScale,
+            baseRotY: nodes[0].rotY,
+            baseRotX: nodes[0].rotX,
+            baseRotZ: nodes[0].rotZ,
+          };
+          spatialSound.playPinchTap();
+        }
+        const ratio = dist / twoHandBase.dist;
+        const nextScale = THREE.MathUtils.clamp(twoHandBase.baseScale * Math.pow(ratio, 1.35), 0.45, 2.8);
+        const dMidX = midX - twoHandBase.midX;
+        const dMidY = midY - twoHandBase.midY;
+        let dAng = angle - twoHandBase.angle;
+        if (dAng > Math.PI) dAng -= Math.PI * 2;
+        if (dAng < -Math.PI) dAng += Math.PI * 2;
+
+        liveScaleRef.current = nextScale;
+        nodes.forEach((n) => {
+          n.grabbedBy = 'two-hand-scale';
+          activeHandIds.add('two-hand-scale');
+          n.targetScale = nextScale;
+          n.rotY = twoHandBase!.baseRotY + dMidX * 3.6;
+          n.rotX = THREE.MathUtils.clamp(twoHandBase!.baseRotX - dMidY * 2.4, -1.25, 1.25);
+          n.rotZ = THREE.MathUtils.clamp(twoHandBase!.baseRotZ - dAng * 0.9, -1.1, 1.1);
+        });
+      } else {
+        twoHandBase = null;
+        if (hands.length === 1 && !hands[0].pinched && nodes.length > 0) {
+          // 1 Open Hand (not pinching): wave/sweep to ROTATE the 3D models smoothly in 360°!
+          const h0 = hands[0];
+          if (singleHandPrev) {
+            const dx = h0.nx - singleHandPrev.nx;
+            const dy = h0.ny - singleHandPrev.ny;
+            const dRoll = h0.roll - singleHandPrev.roll;
+            if (Math.hypot(dx, dy) < 0.35) {
+              nodes.forEach((n) => {
+                n.rotY += dx * 3.2;
+                n.rotX = THREE.MathUtils.clamp(n.rotX - dy * 2.1, -1.2, 1.2);
+                if (Math.abs(dRoll) < 0.5) n.rotZ = THREE.MathUtils.clamp(n.rotZ - dRoll * 0.45, -0.9, 0.9);
+              });
+            }
+          }
+          singleHandPrev = { nx: h0.nx, ny: h0.ny, roll: h0.roll };
+        } else {
+          singleHandPrev = null;
+        }
+
+        // Pinching hands grab, move & spin individual 3D models (or pull apart in Pull mode!)
+        for (const hp of hands) {
+          if (!hp.pinched) continue;
+          activeHandIds.add(hp.id);
+          let held = nodes.find((n) => n.grabbedBy === hp.id) || null;
+          if (!held) {
+            const picked = pickNode(hp.nx, hp.ny) || nodes[0] || null;
+            if (picked && !picked.grabbedBy) {
+              picked.grabbedBy = hp.id;
+              held = picked;
+              spatialSound.playPinchTap();
+            }
+          }
+          if (held) {
+            ndcToWorld(hp.nx, hp.ny, 0, handWp);
+            const dx = handWp.x - held.pos.x;
+            const dy = handWp.y - held.pos.y;
+            held.pos.lerp(handWp, 0.58);
+            held.rotY += dx * 2.2;
+            held.rotX = THREE.MathUtils.clamp(held.rotX - dy * 1.4, -1.2, 1.2);
+            held.vel.set(0, 0, 0);
           }
         }
-        if (held) {
-          ndcToWorld(hp.nx, hp.ny, 0, handWp);
-          const dx = handWp.x - held.pos.x;
-          held.pos.lerp(handWp, 0.58);
-          held.rotY += dx * 0.9;
-          held.vel.set(0, 0, 0);
-        }
       }
+
       for (const n of nodes) {
-        if (n.grabbedBy?.startsWith('hand-') && !activeHandIds.has(n.grabbedBy)) {
+        if (n.grabbedBy && (n.grabbedBy.startsWith('hand-') || n.grabbedBy === 'two-hand-scale') && !activeHandIds.has(n.grabbedBy)) {
           n.grabbedBy = null;
         }
       }
@@ -652,7 +822,7 @@ export const ChemistryARLab: React.FC<{
         }
       }
 
-      // 4. Smooth Zero-Gravity Astra Floating + Rotation + Pinch Ring Highlight
+      // 4. Smooth Zero-Gravity Astra Floating + Smooth 3D Scale + Full 3D Rotation + Pinch Ring Highlight
       for (const n of nodes) {
         if (!n.grabbedBy) {
           n.vel.y += Math.sin(elapsed * 1.5 + n.id * 1.7) * 0.04 * dt;
@@ -661,11 +831,12 @@ export const ChemistryARLab: React.FC<{
           n.pos.x = THREE.MathUtils.clamp(n.pos.x, -1.65, 1.65);
           n.pos.y = THREE.MathUtils.clamp(n.pos.y, -0.85, 0.85);
           n.pos.z = THREE.MathUtils.clamp(n.pos.z, -0.6, 0.6);
-          n.rotY += dt * 0.42;
+          if (hands.length === 0) n.rotY += dt * 0.36;
         }
+        n.scale += (n.targetScale - n.scale) * 0.24;
+        n.group.scale.setScalar(n.scale);
         n.group.position.copy(n.pos);
-        n.group.rotation.y = n.rotY;
-        n.group.rotation.x = n.rotX;
+        n.group.rotation.set(n.rotX, n.rotY, n.rotZ);
         n.ring.visible = Boolean(n.grabbedBy);
         if (n.ring.visible) n.ring.lookAt(camera.position);
       }
@@ -691,8 +862,12 @@ export const ChemistryARLab: React.FC<{
         lastLabelSync = now;
         const cw = container.clientWidth || 960;
         const ch = container.clientHeight || 640;
+        if (nodes[0]) {
+          const rScale = Number(nodes[0].scale.toFixed(2));
+          setLiveScaleReadout((prev) => (Math.abs(prev - rScale) >= 0.04 ? rScale : prev));
+        }
         const nextLabels: FloatingLabel[] = nodes.map((n) => {
-          tmpProj.set(n.pos.x, n.pos.y + 0.52, n.pos.z).project(camera);
+          tmpProj.set(n.pos.x, n.pos.y + 0.52 * n.scale, n.pos.z).project(camera);
           const roleSub =
             n.role === 'core'
               ? isArRef.current ? 'النواة الهندسية 3D' : 'Wireframe Core 3D'
@@ -721,6 +896,7 @@ export const ChemistryARLab: React.FC<{
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       clearAll();
       ringGeo.dispose();
       bondGeo.dispose();
@@ -781,10 +957,20 @@ export const ChemistryARLab: React.FC<{
         <div className="px-3.5 py-1.5 alq-glass flex items-center gap-2 pointer-events-auto">
           <Atom className="w-4 h-4 text-teal-300" />
           <span className="text-[12px] font-extrabold">{t('أسترا 3D باليدين', 'Astra 3D Hand Lab')}</span>
-          <span className="text-[10.5px] opacity-75 font-mono">{activeCount}</span>
+          <span className="text-[10.5px] opacity-80 font-mono">{liveScaleReadout.toFixed(1)}×</span>
         </div>
 
         <div className="flex items-center gap-1.5 pointer-events-auto">
+          <button
+            onClick={() => {
+              const next = gestureMode === 'scale-rotate' ? 'pull-split' : 'scale-rotate';
+              setGestureMode(next);
+              spatialSound.playPinchTap();
+            }}
+            className="h-9 px-3 alq-glass-active text-[11px] font-extrabold flex items-center gap-1"
+          >
+            <span>{gestureMode === 'scale-rotate' ? t('تكبير وتدوير باليدين', '2-Hand Scale & Rotate') : t('فصل باليدين', '2-Hand Pull')}</span>
+          </button>
           <ARTogglePill arOn={ar.arOn} busy={ar.busy} onClick={() => void ar.toggleAR()} labelOn={ar.facing === 'user' ? t('أمامية ON', 'Front AR') : 'Rear AR'} labelOff={t('تفعيل AR', 'Start AR')} />
           {ar.arOn && (
             <button onClick={() => void ar.flipCamera()} className="h-9 px-2.5 alq-glass-pill text-[11px] font-bold">

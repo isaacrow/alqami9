@@ -11,11 +11,17 @@ import {
   Orbit,
   Scan,
   Compass,
+  Atom,
+  Building2,
+  Map as MapIcon,
 } from 'lucide-react';
 import { spatialSound } from '../utils/spatialSound';
 import { PhonePairQRButton } from './PhonePairQRButton';
 
 const SliceARLab = lazy(() => import('./SliceARLab'));
+const ChemistryARLab = lazy(() => import('./ChemistryARLab'));
+const VirtualMuseumARLab = lazy(() => import('./VirtualMuseumARLab'));
+const MapTableARLab = lazy(() => import('./MapTableARLab'));
 const VolumetricSliceWandLab = lazy(() => import('./VolumetricSliceWandLab'));
 const PhoneSpatialWand = lazy(() => import('./PhoneSpatialWand'));
 const RoomPortalLab = lazy(() => import('./RoomPortalLab'));
@@ -25,7 +31,18 @@ const LivingCanvasGallery = lazy(() => import('./LivingCanvasGallery'));
 const AlqamiVinylCrateShowcase = lazy(() => import('../components/effects/AlqamiVinylCrateShowcase'));
 const AlqamiSuiteHub = lazy(() => import('./suite/AlqamiSuiteHub'));
 
-export type ExperienceModeId = 'slice-ar' | 'mri-wand' | 'ios-suite' | 'portal' | 'nineveh' | 'telemetry' | 'hokusai' | 'crate';
+export type ExperienceModeId =
+  | 'slice-ar'
+  | 'astra-lab'
+  | 'virtual-museum'
+  | 'map-table'
+  | 'mri-wand'
+  | 'ios-suite'
+  | 'portal'
+  | 'nineveh'
+  | 'telemetry'
+  | 'hokusai'
+  | 'crate';
 
 interface ExperienceTab {
   id: ExperienceModeId;
@@ -36,6 +53,9 @@ interface ExperienceTab {
 
 const TABS: ExperienceTab[] = [
   { id: 'slice-ar', ar: 'SLICE-AR', en: 'SLICE-AR', Icon: Scissors },
+  { id: 'astra-lab', ar: 'كيمياء AR', en: 'Astra Lab', Icon: Atom },
+  { id: 'virtual-museum', ar: 'المتحف AR', en: 'Museum AR', Icon: Building2 },
+  { id: 'map-table', ar: 'الخريطة AR', en: 'Map AR', Icon: MapIcon },
   { id: 'mri-wand', ar: 'MRI QR', en: 'MRI QR', Icon: Scan },
   { id: 'ios-suite', ar: 'علقمي iOS', en: 'Alqami iOS', Icon: Compass },
   { id: 'portal', ar: 'الغرفة', en: 'Portal', Icon: Sparkles },
@@ -47,7 +67,19 @@ const TABS: ExperienceTab[] = [
 
 function parseInitialMode(): ExperienceModeId {
   const m = new URLSearchParams(window.location.search).get('mode')?.toLowerCase();
-  if (m === 'slice-ar' || m === 'mri-wand' || m === 'ios-suite' || m === 'portal' || m === 'nineveh' || m === 'telemetry' || m === 'hokusai' || m === 'crate') {
+  if (
+    m === 'slice-ar' ||
+    m === 'astra-lab' ||
+    m === 'virtual-museum' ||
+    m === 'map-table' ||
+    m === 'mri-wand' ||
+    m === 'ios-suite' ||
+    m === 'portal' ||
+    m === 'nineveh' ||
+    m === 'telemetry' ||
+    m === 'hokusai' ||
+    m === 'crate'
+  ) {
     return m;
   }
   return 'slice-ar';
@@ -100,7 +132,7 @@ export const SpatialExperiencesApp: React.FC = () => {
             <ArrowLeft className={`w-3.5 h-3.5 ${isAr ? 'rotate-180' : ''}`} />
           </a>
 
-          <nav className="flex-1 flex items-center justify-start sm:justify-center gap-1.5 overflow-x-auto [scrollbar-width:none] py-0.5">
+          <nav className="flex-1 flex items-center justify-start gap-1.5 overflow-x-auto [scrollbar-width:none] py-0.5">
             {TABS.map(({ id, ar, en, Icon }) => (
               <button
                 key={id}
@@ -142,6 +174,9 @@ export const SpatialExperiencesApp: React.FC = () => {
           ) : (
             <>
               {mode === 'slice-ar' && <SliceARLab initialArtifactId={artifactId} lang={lang} />}
+              {mode === 'astra-lab' && <ChemistryARLab lang={lang} />}
+              {mode === 'virtual-museum' && <VirtualMuseumARLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
+              {mode === 'map-table' && <MapTableARLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'mri-wand' && <VolumetricSliceWandLab initialArtifactId={artifactId} lang={lang} />}
               {mode === 'ios-suite' && <AlqamiSuiteHub lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'portal' && <RoomPortalLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}

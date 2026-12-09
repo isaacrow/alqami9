@@ -106,12 +106,12 @@ interface CatalogEntry {
   id: string;
   title: { ar: string; en: string };
   image?: string;
-  kind: 'glb' | 'volumetric-mri';
+  kind: 'glb' | 'volumetric-mri' | 'volumetric-dental';
   glb?: string;
   maxMm: number;
 }
 
-// ── 1. VOLUMETRIC RAYMARCHED 3D MRI HEAD SHADER (with velocity-reactive cut flash!) ───────────────────────────────
+// ── 1. VOLUMETRIC RAYMARCHED 3D MRI HEAD + DENTAL CT JAW SHADER (SLICE-AR Video 2!) ─────────────────────────────
 const VOL_VERT = /* glsl */ `
   varying vec3 vWorldPos;
   void main() {
@@ -126,6 +126,7 @@ const VOL_FRAG = /* glsl */ `
   uniform vec3 uPlaneNormal;
   uniform float uPlaneConstant;
   uniform int uPalette;
+  uniform int uVolumeKind; // 0 = MRI Head, 1 = Real Dental CT Jaw & Teeth
   uniform float uSliceActive;
   uniform float uCutFlash;
   uniform vec3 uCamLocal;
@@ -135,6 +136,12 @@ const VOL_FRAG = /* glsl */ `
   float smin(float a, float b, float k) {
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
+  }
+
+  float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
+    vec3 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - r;
   }
 
   float headSDF(vec3 p) {
@@ -153,6 +160,66 @@ const VOL_FRAG = /* glsl */ `
     head = smin(head, neck, 0.14);
     head = smin(head, ears, 0.05);
     return head;
+  }
+
+  // Real Dental CT Jaw & 28-Tooth Arch Volumetric SDF (SLICE-AR Video 2!)
+  // Returns vec2(signedDistance, materialId: 0.0 = bone, 1.0 = bright tooth enamel)
+  vec2 dentalSDF(vec3 p) {
+    vec3 q = vec3(abs(p.x), p.y, p.z);
+    // Horseshoe arch distance in XZ (anterior at +z, posterior rami toward -z)
+    float archR = length(vec2(q.x * 1.05, max(0.0, q.z - 0.04) * 1.08));
+    float archBack = abs(q.x - 0.44);
+    float archDist = q.z >= 0.04 ? abs(archR - 0.44) : archBack;
+
+    // Lower Mandible horseshoe body
+    float mandBody = length(vec2(archDist, (q.y + 0.27) * 0.72)) - 0.088;
+    mandBody = max(mandBody, -q.z - 0.36);
+    // Chin prominence (mental protuberance)
+    float chin = length((p - vec3(0.0, -0.34, 0.45)) / vec3(0.18, 0.11, 0.09)) * 0.09 - 0.085;
+    // Ascending mandibular rami & condyles (left & right vertical wings at rear)
+    float ramus = sdCapsule(q, vec3(0.45, -0.22, -0.26), vec3(0.50, 0.32, -0.44), 0.072);
+    float coronoid = sdCapsule(q, vec3(0.44, -0.10, -0.18), vec3(0.47, 0.24, -0.20), 0.048);
+    float mandible = smin(smin(mandBody, chin, 0.05), smin(ramus, coronoid, 0.04), 0.06);
+
+    // Upper Maxilla alveolar arch + zygomatic/nasal bridge
+    float maxBody = length(vec2(archDist, (q.y - 0.26) * 0.75)) - 0.086;
+    maxBody = max(maxBody, -q.z - 0.24);
+    float palate = max(abs(q.y - 0.30) - 0.032, length(vec2(q.x * 1.1, q.z - 0.02)) - 0.42);
+    float zygoma = sdCapsule(q, vec3(0.36, 0.34, 0.14), vec3(0.56, 0.38, -0.16), 0.055);
+    float maxilla = smin(smin(maxBody, palate, 0.05), zygoma, 0.05);
+    // Carve nasal piriform aperture in upper center
+    float nasalHole = length((p - vec3(0.0, 0.38, 0.42)) / vec3(0.11, 0.13, 0.16)) * 0.11 - 0.10;
+    maxilla = max(maxilla, -nasalHole);
+
+    float bone = min(mandible, maxilla);
+
+    // 28 Sculpted Teeth (14 upper + 14 lower arranged smoothly along the horseshoe arch!)
+    float ang = atan(p.x, p.z + 0.02);
+    float toothCount = 14.0;
+    float sector = 2.18 / toothCount;
+    float idx = clamp(floor((ang + 1.09) / sector + 0.5), 0.0, toothCount);
+    float tAng = -1.09 + idx * sector;
+    vec2 tXZ = vec2(sin(tAng) * 0.415, cos(tAng) * 0.405 + 0.02);
+    vec3 tp = vec3(p.x - tXZ.x, p.y, p.z - tXZ.y);
+    float isMolar = smoothstep(0.55, 1.05, abs(tAng));
+    vec3 crownScale = vec3(0.034 + isMolar * 0.011, 0.072, 0.032 + isMolar * 0.012);
+    float lowerTooth = (length((tp - vec3(0.0, -0.075, 0.0)) / crownScale) - 1.0) * 0.035;
+    float upperTooth = (length((tp - vec3(0.0,  0.078, 0.0)) / crownScale) - 1.0) * 0.035;
+    // Dental roots reaching into bone sockets!
+    float lowerRoot = sdCapsule(tp, vec3(0.0, -0.11, 0.0), vec3(0.0, -0.25, 0.0), 0.017);
+    float upperRoot = sdCapsule(tp, vec3(0.0,  0.11, 0.0), vec3(0.0,  0.25, 0.0), 0.017);
+    float teeth = min(min(lowerTooth, upperTooth), min(lowerRoot, upperRoot));
+
+    // Mental foramen (tiny nerve hole on lower jawbone, seen in Video 2 00:15!)
+    float foramen = length(q - vec3(0.24, -0.27, 0.37)) - 0.024;
+    bone = max(bone, -foramen);
+
+    if (teeth < bone) return vec2(teeth, 1.0);
+    return vec2(bone, 0.0);
+  }
+
+  float sceneSDF(vec3 p) {
+    return uVolumeKind == 1 ? dentalSDF(p).x : headSDF(p);
   }
 
   float mriTissue(vec3 p, float sdf) {
@@ -196,10 +263,31 @@ const VOL_FRAG = /* glsl */ `
   vec3 calcNormal(vec3 p) {
     vec2 e = vec2(0.004, 0.0);
     return normalize(vec3(
-      headSDF(p + e.xyy) - headSDF(p - e.xyy),
-      headSDF(p + e.yxy) - headSDF(p - e.yxy),
-      headSDF(p + e.yyx) - headSDF(p - e.yyx)
+      sceneSDF(p + e.xyy) - sceneSDF(p - e.xyy),
+      sceneSDF(p + e.yxy) - sceneSDF(p - e.yxy),
+      sceneSDF(p + e.yyx) - sceneSDF(p - e.yyx)
     ));
+  }
+
+  vec3 dentalShade(vec3 p, float sdf, float matId, float light, float fresnel, bool isCut) {
+    // Realistic Hounsfield CT Bone & Enamel palette (exact SLICE-AR Video 2 look!)
+    float trabecular = 0.5 + 0.5 * sin(p.x * 38.0 + cos(p.z * 34.0)) * cos(p.y * 42.0 + p.x * 24.0);
+    float corticalRim = smoothstep(-0.045, -0.002, sdf);
+    vec3 enamelCol = vec3(0.96, 0.96, 0.93);
+    vec3 boneOuter = vec3(0.84, 0.76, 0.58);
+    vec3 boneShadow = vec3(0.32, 0.27, 0.19);
+    vec3 marrowCore = vec3(0.18, 0.14, 0.10);
+    if (isCut) {
+      // Cross-section reveals dark pulp canal / porous trabecular interior framed by crisp cortical bone rim!
+      vec3 inner = matId > 0.5
+        ? mix(vec3(0.24, 0.21, 0.17), enamelCol, corticalRim)
+        : mix(marrowCore + trabecular * 0.18, boneOuter, corticalRim);
+      return inner;
+    }
+    vec3 base = matId > 0.5 ? enamelCol : mix(boneShadow, boneOuter, 0.35 + light * 0.65);
+    base *= (0.72 + light * 0.42);
+    base += vec3(0.16, 0.14, 0.10) * fresnel;
+    return base;
   }
 
   vec2 intersectBox(vec3 ro, vec3 rd) {
@@ -242,41 +330,58 @@ const VOL_FRAG = /* glsl */ `
 
     if (hitSliceFace) {
       vec3 pCut = ro + rd * tStart;
-      float sdfCut = headSDF(pCut);
-      if (sdfCut <= 0.0) {
-        float tissue = mriTissue(pCut, sdfCut);
-        float rimGlow = exp(sdfCut * 18.0) * (0.42 + uCutFlash * 0.45);
-        vec3 col = mapColor(clamp(tissue + rimGlow * 0.32, 0.0, 1.0), uPalette);
-        // Signature MRI video luminous white-cyan slice plane flash when moving blade!
-        col += vec3(0.55, 0.92, 1.0) * (rimGlow + uCutFlash * 0.48);
-        gl_FragColor = vec4(col, 0.99);
-        return;
+      if (uVolumeKind == 1) {
+        vec2 dm = dentalSDF(pCut);
+        if (dm.x <= 0.0) {
+          vec3 col = uPalette == 0
+            ? dentalShade(pCut, dm.x, dm.y, 0.85, 0.0, true)
+            : mapColor(clamp(0.35 + dm.y * 0.5 + smoothstep(-0.04, 0.0, dm.x) * 0.25, 0.0, 1.0), uPalette);
+          col += vec3(0.42, 0.86, 1.0) * uCutFlash * 0.28;
+          gl_FragColor = vec4(col, 0.99);
+          return;
+        }
+      } else {
+        float sdfCut = headSDF(pCut);
+        if (sdfCut <= 0.0) {
+          float tissue = mriTissue(pCut, sdfCut);
+          float rimGlow = exp(sdfCut * 18.0) * (0.42 + uCutFlash * 0.45);
+          vec3 col = mapColor(clamp(tissue + rimGlow * 0.32, 0.0, 1.0), uPalette);
+          col += vec3(0.55, 0.92, 1.0) * (rimGlow + uCutFlash * 0.48);
+          gl_FragColor = vec4(col, 0.99);
+          return;
+        }
       }
     }
 
     float t = tStart;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < 72; i++) {
       if (t > tEnd) break;
       vec3 p = ro + rd * t;
-      float d = headSDF(p);
+      vec2 dm = uVolumeKind == 1 ? dentalSDF(p) : vec2(headSDF(p), 0.0);
+      float d = dm.x;
       if (d < 0.004) {
         vec3 n = calcNormal(p);
         float ndv = clamp(dot(n, -rd), 0.0, 1.0);
         float fresnel = pow(1.0 - ndv, 1.9);
         float light = clamp(dot(n, normalize(vec3(0.38, 0.82, 0.65))) * 0.5 + 0.5, 0.0, 1.0);
-        float tissue = mriTissue(p, d);
-        float val = clamp(0.24 + tissue * 0.42 + light * 0.24 + fresnel * 0.25, 0.05, 0.98);
-        vec3 col = mapColor(val, uPalette);
-        col += vec3(0.34, 0.16, 0.82) * fresnel * 0.30;
+        vec3 col;
+        if (uVolumeKind == 1 && uPalette == 0) {
+          col = dentalShade(p, d, dm.y, light, fresnel, false);
+        } else {
+          float tissue = uVolumeKind == 1 ? (0.35 + dm.y * 0.52) : mriTissue(p, d);
+          float val = clamp(0.24 + tissue * 0.42 + light * 0.24 + fresnel * 0.25, 0.05, 0.98);
+          col = mapColor(val, uPalette);
+          col += vec3(0.34, 0.16, 0.82) * fresnel * 0.30;
+        }
         if (uSliceActive > 0.5) {
           float planeDist = dot(p, nPlane) + cPlane;
-          float cutRim = smoothstep(0.055, 0.0, planeDist);
-          col += vec3(0.65, 0.96, 1.0) * cutRim * (0.75 + uCutFlash * 0.5);
+          float cutRim = smoothstep(0.048, 0.0, planeDist);
+          col += vec3(0.65, 0.96, 1.0) * cutRim * (0.45 + uCutFlash * 0.5);
         }
-        gl_FragColor = vec4(col, 0.95);
+        gl_FragColor = vec4(col, 0.97);
         return;
       }
-      t += max(0.012, d * 0.85);
+      t += max(0.010, d * 0.82);
     }
     discard;
   }
@@ -459,13 +564,19 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         : a.model.glb,
       maxMm: parseArtifactMaxMm(a),
     }));
+    const dentalEntry: CatalogEntry = {
+      id: 'dental-ct',
+      title: { ar: 'أشعة الأسنان CT ثلاثية الأبعاد (صلب)', en: '3D Volumetric Dental CT Jaw' },
+      kind: 'volumetric-dental',
+      maxMm: 120,
+    };
     const mriEntry: CatalogEntry = {
       id: 'mri-head',
       title: { ar: 'مسح MRI ثلاثي الأبعاد (صلب)', en: '3D Volumetric MRI Head' },
       kind: 'volumetric-mri',
       maxMm: 220,
     };
-    return [glbs[0] ? glbs[0] : mriEntry, mriEntry, ...glbs.slice(1)];
+    return [glbs[0] ? glbs[0] : dentalEntry, dentalEntry, mriEntry, ...glbs.slice(1)];
   }, []);
 
   const [item, setItem] = useState<CatalogEntry>(() => {
@@ -512,6 +623,11 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
   // ── Feature 4 (Bit Studio × Hokusai): Live Microphone Aerodynamic Wind / Breath Sensor ──
   const [windOn, setWindOn] = useState<boolean>(false);
   const [windSpeed, setWindSpeed] = useState<number>(0);
+
+  // ── Feature 5 (SLICE-AR Dental CT Video 2): Interactive 4-Stage "How It Works" Volumetric Pipeline ──
+  // 0 = off, 1 = 268 CT Slices Stack, 2 = 3D Voxel Reconstruction, 3 = GPU Raymarching Rays, 4 = 6-DOF AR Blade
+  const [pipelineStage, setPipelineStage] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [pipelineSliceNo, setPipelineSliceNo] = useState<number>(134);
 
   // ── UI State ──
   const [loading, setLoading] = useState<boolean>(true);
@@ -584,6 +700,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     explode,
     windOn,
     portalMode,
+    pipelineStage,
     maxMm: item.maxMm,
   });
   stateRef.current = {
@@ -603,6 +720,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     explode,
     windOn,
     portalMode,
+    pipelineStage,
     maxMm: item.maxMm,
   };
 
@@ -1461,6 +1579,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       uPlaneNormal: { value: new THREE.Vector3(0, -1, 0) },
       uPlaneConstant: { value: 0.18 },
       uPalette: { value: 0 },
+      uVolumeKind: { value: item.kind === 'volumetric-dental' ? 1 : 0 },
       uSliceActive: { value: 1 },
       uCutFlash: { value: 0 },
       uStyleMode: { value: 0 },
@@ -1554,7 +1673,102 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       cloudColorAttr.needsUpdate = true;
     };
 
-    if (item.kind === 'volumetric-mri') {
+    // ── 7. SLICE-AR Dental CT "How It Works" Live 3D Pipeline Visualizers (Slices -> Voxels -> Raymarching) ──
+    const pipelineGroup = new THREE.Group();
+    pivot.add(pipelineGroup);
+
+    // Stage 1: 268 CT Image Slices Stack (translucent cyan framed axial stack + active sweeping scanner plane)
+    const sliceStackGroup = new THREE.Group();
+    const stackFrameMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.36 });
+    const stackFrameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.18, 0.004, 1.18));
+    for (let i = 0; i < 15; i++) {
+      const fr = new THREE.LineSegments(stackFrameGeo, stackFrameMat);
+      fr.position.y = -0.56 + (i / 14) * 1.12;
+      sliceStackGroup.add(fr);
+    }
+    const activeSliceFrame = new THREE.LineSegments(
+      stackFrameGeo,
+      new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.95 })
+    );
+    sliceStackGroup.add(activeSliceFrame);
+    sliceStackGroup.visible = false;
+    pipelineGroup.add(sliceStackGroup);
+
+    // Stage 2: 3D Bone Voxel Cube Reconstruction (InstancedMesh forming horseshoe dental jaw voxels!)
+    const voxelCoords: Array<{ x: number; y: number; z: number; tooth: boolean }> = [];
+    for (let yi = -4; yi <= 4; yi++) {
+      const y = yi * 0.11;
+      for (let ai = -7; ai <= 7; ai++) {
+        const ang = (ai / 7) * 1.35;
+        const rx = Math.sin(ang) * 0.43;
+        const rz = Math.cos(ang) * 0.42 + 0.02;
+        const isTeethBand = Math.abs(yi) <= 1 && Math.abs(ai) <= 6;
+        const isJawBand = Math.abs(yi) >= 2 && Math.abs(yi) <= 3;
+        const isRamus = Math.abs(ai) >= 6 && yi >= -2 && yi <= 3;
+        if (isTeethBand || isJawBand || isRamus) {
+          voxelCoords.push({ x: rx, y, z: rz, tooth: isTeethBand });
+        }
+      }
+    }
+    const voxelBoxGeo = new THREE.BoxGeometry(0.088, 0.088, 0.088);
+    const voxelBoxMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.08 });
+    const voxelInst = new THREE.InstancedMesh(voxelBoxGeo, voxelBoxMat, voxelCoords.length);
+    const tmpDummy = new THREE.Object3D();
+    const boneC = new THREE.Color('#d8c49a');
+    const toothC = new THREE.Color('#f7f6ef');
+    voxelCoords.forEach((v, idx) => {
+      tmpDummy.position.set(v.x, v.y, v.z);
+      tmpDummy.scale.setScalar(1);
+      tmpDummy.updateMatrix();
+      voxelInst.setMatrixAt(idx, tmpDummy.matrix);
+      voxelInst.setColorAt(idx, v.tooth ? toothC : boneC);
+    });
+    voxelInst.instanceMatrix.needsUpdate = true;
+    if (voxelInst.instanceColor) voxelInst.instanceColor.needsUpdate = true;
+    const voxelBoundBox = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.24, 1.12, 1.24)),
+      new THREE.LineBasicMaterial({ color: 0x818cf8, transparent: true, opacity: 0.45 })
+    );
+    const voxelGroup = new THREE.Group();
+    voxelGroup.add(voxelInst, voxelBoundBox);
+    voxelGroup.visible = false;
+    pipelineGroup.add(voxelGroup);
+
+    // Stage 3: GPU Raymarching Visualizer (Virtual Pixel Grid + Animated Marching Rays + 99% Opaque Hit Dots!)
+    const raymarchGroup = new THREE.Group();
+    const gridPlane = new THREE.GridHelper(1.2, 12, 0x6366f1, 0x3b82f6);
+    gridPlane.rotation.x = Math.PI / 2;
+    gridPlane.position.z = 0.88;
+    (gridPlane.material as THREE.Material).transparent = true;
+    (gridPlane.material as THREE.Material).opacity = 0.45;
+    raymarchGroup.add(gridPlane);
+    const rayBeamGeo = new THREE.CylinderGeometry(0.0055, 0.0055, 1.35, 8);
+    rayBeamGeo.rotateX(Math.PI / 2);
+    const rayBeamMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.85 });
+    const hitDotGeo = new THREE.SphereGeometry(0.032, 14, 12);
+    const hitDotMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+    const rayHitDots: Array<{ dot: THREE.Mesh; baseX: number; baseY: number; phase: number }> = [];
+    const rayOffsets: Array<[number, number]> = [
+      [-0.28, 0.14], [0, 0.16], [0.28, 0.14],
+      [-0.32, -0.14], [0, -0.16], [0.32, -0.14],
+    ];
+    rayOffsets.forEach(([rx, ry], idx) => {
+      const beam = new THREE.Mesh(rayBeamGeo, rayBeamMat);
+      beam.position.set(rx, ry, 0.22);
+      raymarchGroup.add(beam);
+      const dot = new THREE.Mesh(hitDotGeo, hitDotMat);
+      dot.position.set(rx, ry, 0.42);
+      raymarchGroup.add(dot);
+      rayHitDots.push({ dot, baseX: rx, baseY: ry, phase: idx * 0.9 });
+    });
+    raymarchGroup.visible = false;
+    pipelineGroup.add(raymarchGroup);
+
+    extraDisposables.push(
+      stackFrameMat, stackFrameGeo, voxelBoxGeo, voxelBoxMat, rayBeamGeo, rayBeamMat, hitDotGeo, hitDotMat
+    );
+
+    if (item.kind === 'volumetric-mri' || item.kind === 'volumetric-dental') {
       const volGeo = new THREE.BoxGeometry(1.84, 1.84, 1.84);
       const volMat = new THREE.ShaderMaterial({
         vertexShader: VOL_VERT,
@@ -1565,7 +1779,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         depthWrite: true,
       });
       volMesh = new THREE.Mesh(volGeo, volMat);
-      volMesh.scale.setScalar(0.76);
+      volMesh.scale.setScalar(item.kind === 'volumetric-dental' ? 0.82 : 0.76);
       pivot.add(volMesh);
       extraDisposables.push(volGeo, volMat);
       setPointCount(24576);
@@ -1993,6 +2207,39 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         const c = st.slicePos * 0.72 * targetScale - normal.dot(pivot.position);
         sceneRefs.current.clipPlane.set(normal, c);
         wandGroup.visible = true;
+      }
+
+      // 6b. Animate SLICE-AR Dental CT "How It Works" 4-Stage Pipeline Visualizers!
+      sliceStackGroup.visible = st.pipelineStage === 1;
+      voxelGroup.visible = st.pipelineStage === 2;
+      raymarchGroup.visible = st.pipelineStage === 3;
+      if (volMesh) volMesh.visible = st.pipelineStage !== 2;
+      if (modelGroup) modelGroup.visible = st.pipelineStage !== 2;
+
+      if (st.pipelineStage === 1) {
+        const sweep = Math.sin(elapsed * 1.15);
+        activeSliceFrame.position.y = sweep * 0.56;
+        const sliceIdx = Math.round(((sweep + 1) * 0.5) * 267) + 1;
+        if (Math.floor(elapsed * 10) !== Math.floor((elapsed - dt) * 10)) {
+          setPipelineSliceNo(sliceIdx);
+        }
+      } else if (st.pipelineStage === 2) {
+        const buildPhase = (elapsed * 0.45) % 1.35;
+        voxelCoords.forEach((v, idx) => {
+          const normY = (v.y + 0.5) / 1.0;
+          const s = THREE.MathUtils.clamp((buildPhase - normY * 0.85) * 4.5, 0.001, 1.0);
+          tmpDummy.position.set(v.x, v.y, v.z);
+          tmpDummy.scale.setScalar(s);
+          tmpDummy.updateMatrix();
+          voxelInst.setMatrixAt(idx, tmpDummy.matrix);
+        });
+        voxelInst.instanceMatrix.needsUpdate = true;
+      } else if (st.pipelineStage === 3) {
+        rayHitDots.forEach((rd) => {
+          const march = ((elapsed * 0.75 + rd.phase) % 1.0);
+          rd.dot.position.z = THREE.MathUtils.lerp(0.86, 0.36, march);
+          rd.dot.scale.setScalar(0.8 + Math.sin(elapsed * 6 + rd.phase) * 0.25);
+        });
       }
 
       // Sync Volumetric Shader, Solid Stencil Cap & Glowing Slice Frame
@@ -2548,7 +2795,58 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         </div>
       )}
 
-      {/* ── BOTTOM UNIFIED PURE-GLASS DOCK (SLICE-AR + PORTAL + HOLO + WIND + AR) ── */}
+      {/* ── SLICE-AR DENTAL CT "HOW IT WORKS" 4-STAGE PIPELINE OVERLAY (Video 2!) ── */}
+      {pipelineStage > 0 && (
+        <div className="absolute bottom-16 left-1/2 -translate-x-1/2 z-30 max-w-[95vw] alq-glass px-3 py-2 flex flex-col items-center gap-1.5 shadow-2xl">
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            {([
+              [1, t('1. 268 شريحة CT', '1. 268 Slices')],
+              [2, t('2. فوكسل 3D', '2. 3D Voxels')],
+              [3, t('3. تتبع الأشعة', '3. Raymarching')],
+              [4, t('4. شفرة AR', '4. AR Blade')],
+            ] as Array<[1 | 2 | 3 | 4, string]>).map(([stNum, label]) => (
+              <button
+                key={stNum}
+                onClick={() => {
+                  setPipelineStage(stNum);
+                  if (stNum === 4) setSliceAxis('cam');
+                  spatialSound.playPinchTap();
+                }}
+                className={`h-7 px-2.5 text-[10.5px] font-extrabold rounded-[10px] ${
+                  pipelineStage === stNum ? 'alq-glass-active' : 'hover:bg-white/15'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              onClick={() => setPipelineStage(0)}
+              className="h-7 w-7 rounded-[10px] hover:bg-white/20 flex items-center justify-center"
+              aria-label="Close pipeline"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="text-[10.5px] font-mono opacity-90 text-center">
+            {pipelineStage === 1 &&
+              (isAr
+                ? `الشريحة ${pipelineSliceNo} / 268 — تكديس صور CT لتكوين حجم ثلاثي الأبعاد`
+                : `Slice ${pipelineSliceNo} / 268 — Stacking 2D CT scans into one 3D volume`)}
+            {pipelineStage === 2 &&
+              (isAr
+                ? 'تحويل كل بكسل إلى مكعب فوكسل ثلاثي الأبعاد مع خريطة كثافة العظم والمينا'
+                : 'Pixels become 3D bone & enamel voxels assembling one solid volume')}
+            {pipelineStage === 3 &&
+              (isAr
+                ? 'لكل بكسل يمر شعاع عبر الحجم: شفافية 0% ← 99% معتم (توقف وإضاءة)'
+                : 'Per-pixel GPU raymarching: 0% transparent → 99% opaque: stop + bone shading')}
+            {pipelineStage === 4 &&
+              `x ${(eyeRef.current.x * 12).toFixed(1)}cm · y ${(eyeRef.current.y * 12).toFixed(1)}cm · z ${(slicePos * 10).toFixed(1)}cm · tilt ${sliceTilt}°`}
+          </div>
+        </div>
+      )}
+
+      {/* ── BOTTOM UNIFIED PURE-GLASS DOCK (SLICE-AR + PIPELINE + PORTAL + HOLO + WIND + AR) ── */}
       <div className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] overflow-x-auto [scrollbar-width:none]">
         <div className="inline-flex items-center gap-1 p-1.5 alq-glass">
           {[
@@ -2556,6 +2854,22 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
             { id: 'lock', label: t('قفل', 'Lock'), active: sliceLocked, Icon: sliceLocked ? Lock : Unlock, onClick: toggleLock },
             { id: 'measure', label: t('قياس', 'Measure'), active: measureActive, Icon: Ruler, onClick: () => { setMeasureActive((v) => !v); spatialSound.playPinchTap(); } },
             { id: 'solid', label: t('مُصمَت', 'Solid'), active: solidCap, Icon: Layers, onClick: () => { setSolidCap((v) => !v); spatialSound.playFocusHover(); } },
+            {
+              id: 'dental',
+              label: t('كيف يعمل', 'CT Flow'),
+              active: pipelineStage > 0,
+              Icon: Eye,
+              onClick: () => {
+                spatialSound.playAlqamiChime();
+                if (pipelineStage === 0) {
+                  const dental = catalog.find((c) => c.id === 'dental-ct');
+                  if (dental && item.id !== 'dental-ct') setItem(dental);
+                  setPipelineStage(1);
+                } else {
+                  setPipelineStage(0);
+                }
+              },
+            },
             { id: 'portal', label: t('بوابة', 'Portal'), active: portalMode !== 'off', Icon: Orbit, onClick: togglePortal },
             { id: 'holo', label: t('هولو', 'Holo'), active: holoShellOn, Icon: Sparkles, onClick: () => { setHoloShellOn((v) => !v); spatialSound.playFocusHover(); } },
             { id: 'wind', label: t('الريح', 'Wind'), active: windOn, Icon: Wind, onClick: () => void toggleWindSensor() },

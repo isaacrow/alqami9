@@ -30,6 +30,7 @@ const VOL_FRAG = /* glsl */ `
   uniform vec3 uPlaneNormal;
   uniform float uPlaneConstant;
   uniform int uPalette;
+  uniform int uVolumeKind;
   uniform float uCutFlash;
   uniform vec3 uCamLocal;
   uniform mat4 uInvModel;
@@ -38,6 +39,12 @@ const VOL_FRAG = /* glsl */ `
   float smin(float a, float b, float k) {
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
+  }
+
+  float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
+    vec3 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - r;
   }
 
   float headSDF(vec3 p) {
@@ -56,6 +63,36 @@ const VOL_FRAG = /* glsl */ `
     head = smin(head, neck, 0.14);
     head = smin(head, ears, 0.05);
     return head;
+  }
+
+  vec2 dentalSDF(vec3 p) {
+    vec3 q = vec3(abs(p.x), p.y, p.z);
+    float archR = length(vec2(q.x * 1.05, max(0.0, q.z - 0.04) * 1.08));
+    float archBack = abs(q.x - 0.44);
+    float archDist = q.z >= 0.04 ? abs(archR - 0.44) : archBack;
+    float mandBody = max(length(vec2(archDist, (q.y + 0.27) * 0.72)) - 0.088, -q.z - 0.36);
+    float chin = length((p - vec3(0.0, -0.34, 0.45)) / vec3(0.18, 0.11, 0.09)) * 0.09 - 0.085;
+    float ramus = sdCapsule(q, vec3(0.45, -0.22, -0.26), vec3(0.50, 0.32, -0.44), 0.072);
+    float mandible = smin(smin(mandBody, chin, 0.05), ramus, 0.06);
+    float maxBody = max(length(vec2(archDist, (q.y - 0.26) * 0.75)) - 0.086, -q.z - 0.24);
+    float palate = max(abs(q.y - 0.30) - 0.032, length(vec2(q.x * 1.1, q.z - 0.02)) - 0.42);
+    float maxilla = smin(maxBody, palate, 0.05);
+    float bone = min(mandible, maxilla);
+    float ang = atan(p.x, p.z + 0.02);
+    float idx = clamp(floor((ang + 1.09) / (2.18 / 14.0) + 0.5), 0.0, 14.0);
+    float tAng = -1.09 + idx * (2.18 / 14.0);
+    vec2 tXZ = vec2(sin(tAng) * 0.415, cos(tAng) * 0.405 + 0.02);
+    vec3 tp = vec3(p.x - tXZ.x, p.y, p.z - tXZ.y);
+    float isMolar = smoothstep(0.55, 1.05, abs(tAng));
+    vec3 crownScale = vec3(0.034 + isMolar * 0.011, 0.072, 0.032 + isMolar * 0.012);
+    float lowerTooth = (length((tp - vec3(0.0, -0.075, 0.0)) / crownScale) - 1.0) * 0.035;
+    float upperTooth = (length((tp - vec3(0.0,  0.078, 0.0)) / crownScale) - 1.0) * 0.035;
+    float teeth = min(lowerTooth, upperTooth);
+    return teeth < bone ? vec2(teeth, 1.0) : vec2(bone, 0.0);
+  }
+
+  float sceneSDF(vec3 p) {
+    return uVolumeKind == 1 ? dentalSDF(p).x : headSDF(p);
   }
 
   float mriTissue(vec3 p, float sdf) {
@@ -107,10 +144,18 @@ const VOL_FRAG = /* glsl */ `
   vec3 calcNormal(vec3 p) {
     vec2 e = vec2(0.004, 0.0);
     return normalize(vec3(
-      headSDF(p + e.xyy) - headSDF(p - e.xyy),
-      headSDF(p + e.yxy) - headSDF(p - e.yxy),
-      headSDF(p + e.yyx) - headSDF(p - e.yyx)
+      sceneSDF(p + e.xyy) - sceneSDF(p - e.xyy),
+      sceneSDF(p + e.yxy) - sceneSDF(p - e.yxy),
+      sceneSDF(p + e.yyx) - sceneSDF(p - e.yyx)
     ));
+  }
+
+  vec3 dentalShade(vec3 p, float sdf, float matId, float light, bool isCut) {
+    float cortical = smoothstep(-0.042, -0.002, sdf);
+    vec3 enamel = vec3(0.96, 0.96, 0.93);
+    vec3 bone = vec3(0.84, 0.76, 0.58);
+    if (isCut) return matId > 0.5 ? mix(vec3(0.24, 0.21, 0.17), enamel, cortical) : mix(vec3(0.22, 0.18, 0.12), bone, cortical);
+    return (matId > 0.5 ? enamel : bone) * (0.48 + light * 0.62);
   }
 
   vec2 intersectBox(vec3 ro, vec3 rd) {
@@ -151,14 +196,23 @@ const VOL_FRAG = /* glsl */ `
 
     if (hitSliceFace) {
       vec3 pCut = ro + rd * tStart;
-      float sdfCut = headSDF(pCut);
-      if (sdfCut <= 0.0) {
-        float tissue = mriTissue(pCut, sdfCut);
-        float rimGlow = exp(sdfCut * 18.0) * (0.42 + uCutFlash * 0.45);
-        vec3 col = mapColor(clamp(tissue + rimGlow * 0.32, 0.0, 1.0), uPalette);
-        col += vec3(0.55, 0.92, 1.0) * (rimGlow + uCutFlash * 0.48);
-        gl_FragColor = vec4(col, 0.99);
-        return;
+      if (uVolumeKind == 1) {
+        vec2 dm = dentalSDF(pCut);
+        if (dm.x <= 0.0) {
+          vec3 col = dentalShade(pCut, dm.x, dm.y, 0.85, true) + vec3(0.42, 0.86, 1.0) * uCutFlash * 0.28;
+          gl_FragColor = vec4(col, 0.99);
+          return;
+        }
+      } else {
+        float sdfCut = headSDF(pCut);
+        if (sdfCut <= 0.0) {
+          float tissue = mriTissue(pCut, sdfCut);
+          float rimGlow = exp(sdfCut * 18.0) * (0.42 + uCutFlash * 0.45);
+          vec3 col = mapColor(clamp(tissue + rimGlow * 0.32, 0.0, 1.0), uPalette);
+          col += vec3(0.55, 0.92, 1.0) * (rimGlow + uCutFlash * 0.48);
+          gl_FragColor = vec4(col, 0.99);
+          return;
+        }
       }
     }
 
@@ -166,18 +220,20 @@ const VOL_FRAG = /* glsl */ `
     for (int i = 0; i < 56; i++) {
       if (t > tEnd) break;
       vec3 p = ro + rd * t;
-      float d = headSDF(p);
+      vec2 dm = uVolumeKind == 1 ? dentalSDF(p) : vec2(headSDF(p), 0.0);
+      float d = dm.x;
       if (d < 0.005) {
         vec3 n = calcNormal(p);
         float ndv = clamp(dot(n, -rd), 0.0, 1.0);
         float fresnel = pow(1.0 - ndv, 1.9);
         float light = clamp(dot(n, normalize(vec3(0.38, 0.82, 0.65))) * 0.5 + 0.5, 0.0, 1.0);
-        float tissue = mriTissue(p, d);
-        vec3 col = mapColor(clamp(0.24 + tissue * 0.42 + light * 0.24 + fresnel * 0.25, 0.05, 0.98), uPalette);
+        vec3 col = uVolumeKind == 1
+          ? dentalShade(p, d, dm.y, light, false)
+          : mapColor(clamp(0.24 + mriTissue(p, d) * 0.42 + light * 0.24 + fresnel * 0.25, 0.05, 0.98), uPalette);
         float planeDist = dot(p, nPlane) + cPlane;
         float cutRim = smoothstep(0.055, 0.0, planeDist);
-        col += vec3(0.65, 0.96, 1.0) * cutRim * (0.75 + uCutFlash * 0.5);
-        gl_FragColor = vec4(col, 0.94);
+        col += vec3(0.65, 0.96, 1.0) * cutRim * (0.55 + uCutFlash * 0.5);
+        gl_FragColor = vec4(col, 0.96);
         return;
       }
       t += max(0.014, d * 0.85);
@@ -665,6 +721,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       uPlaneNormal: { value: new THREE.Vector3(0, -1, 0) },
       uPlaneConstant: { value: 0.24 },
       uPalette: { value: 0 },
+      uVolumeKind: { value: modelId === 'dental-ct' ? 1 : 0 },
       uCutFlash: { value: 0 },
       uStyleMode: { value: 0 },
       uCamLocal: { value: new THREE.Vector3(0, 0, 2.2) },
@@ -727,7 +784,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
 
     const artifact = ALQAMI_ARTIFACTS.find((a) => a.id.toLowerCase() === modelId.toLowerCase() && a.model?.glb && !a.model.flat);
 
-    if (modelId === 'mri-head' || !artifact) {
+    if (modelId === 'mri-head' || modelId === 'dental-ct' || !artifact) {
       const volGeo = new THREE.BoxGeometry(1.84, 1.84, 1.84);
       const volMat = new THREE.ShaderMaterial({
         vertexShader: VOL_VERT,

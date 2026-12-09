@@ -45,7 +45,20 @@ export async function startLiveCamera(
     try {
       const stream = await navigator.mediaDevices.getUserMedia(attempt.constraints);
       video.srcObject = stream;
-      await video.play();
+      try {
+        await video.play();
+      } catch {
+        // iOS Safari fallback: retry play once metadata is ready
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            video.removeEventListener('loadedmetadata', done);
+            void video.play().catch(() => {});
+            resolve();
+          };
+          video.addEventListener('loadedmetadata', done, { once: true });
+          window.setTimeout(done, 450);
+        });
+      }
       return { stream, facing: attempt.facing };
     } catch (err) {
       lastErr = err;

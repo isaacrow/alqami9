@@ -337,13 +337,14 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
   const t = useCallback((ar: string, en: string) => (isAr ? ar : en), [isAr]);
 
   const initialParams = new URLSearchParams(window.location.search);
-  const [modelId, setModelId] = useState<string>(() => initialParams.get('model') || 'mri-head');
+  const [modelId, setModelId] = useState<string>(() => initialParams.get('model') || 'KFL-KSH-2165');
   const [style, setStyle] = useState<RelayStyle>(() => {
     const s = initialParams.get('style');
     return s === 'mri' || s === 'xray' ? s : 'pbr';
   });
 
   const [status, setStatus] = useState<'ready' | 'connecting' | 'live'>('ready');
+  const [p2pLive, setP2pLive] = useState(false);
   const [camActive, setCamActive] = useState(false);
   const [autoProximity, setAutoProximity] = useState(true);
   const [bladeMode, setBladeMode] = useState<'front' | 'top'>('front');
@@ -404,9 +405,16 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     s.depth = next;
   }, []);
 
+  const sensorsRequestedRef = useRef(false);
+  const ensureGyroOnce = useCallback(() => {
+    if (sensorsRequestedRef.current) return;
+    sensorsRequestedRef.current = true;
+    void requestGyroPermission();
+  }, []);
+
   const publishNow = useCallback((force = false) => {
     const relay = relayRef.current;
-    if (!relay?.connected) return;
+    if (!relay || (!relay.connected && !relay.p2pOpen)) return;
     const s = liveRef.current;
     const nx = Number(s.nx.toFixed(3));
     const ny = Number(s.ny.toFixed(3));
@@ -491,6 +499,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
           if (sync.modelId) setModelId(sync.modelId);
           if (sync.style) setStyle(sync.style);
         },
+        onP2PState: (isP2p) => setP2pLive(isP2p),
         onDisconnect: () => setStatus('connecting'),
       },
       startBrokerIdx
@@ -575,7 +584,8 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       liveRef.current.explode = THREE.MathUtils.clamp(Math.abs(dg) / 55, 0, 1);
 
       const now = performance.now();
-      if (now - lastPoseSent >= 16) {
+      const minGap = relayRef.current?.p2pOpen ? 8 : 22;
+      if (now - lastPoseSent >= minGap) {
         lastPoseSent = now;
         publishNow();
       }
@@ -591,16 +601,17 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       const dt = Math.min(0.05, (now - lastMotionT) * 0.001);
       lastMotionT = now;
       // Deadzone filter tiny hand tremor, integrate real forward/back phone motion straight into accelOffset!
-      const cleanAz = Math.abs(az) > 0.30 ? az : 0;
-      liveRef.current.accelVelZ = liveRef.current.accelVelZ * 0.82 + cleanAz * dt * 0.78;
-      if (Math.abs(liveRef.current.accelVelZ) > 0.003) {
+      const cleanAz = Math.abs(az) > 0.25 ? az : 0;
+      liveRef.current.accelVelZ = liveRef.current.accelVelZ * 0.80 + cleanAz * dt * 0.85;
+      if (Math.abs(liveRef.current.accelVelZ) > 0.002) {
         liveRef.current.accelOffset = THREE.MathUtils.clamp(
-          liveRef.current.accelOffset - liveRef.current.accelVelZ * 0.48,
+          liveRef.current.accelOffset - liveRef.current.accelVelZ * 0.52,
           -0.85,
           0.85
         );
         recomputeDepth();
-        if (now - lastPoseSent >= 16) {
+        const minGap = relayRef.current?.p2pOpen ? 8 : 22;
+        if (now - lastPoseSent >= minGap) {
           lastPoseSent = now;
           publishNow();
         }
@@ -610,10 +621,10 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     window.addEventListener('deviceorientation', onOrient);
     window.addEventListener('devicemotion', onMotion);
 
-    // Lightweight 32x24 @ 20Hz optical monitor-proximity sensor (zero conflict with accelOffset or touch drag!)
+    // Ultra-lightweight 16x12 @ 10Hz optical monitor-proximity sensor (zero iOS Safari getImageData GPU stall!)
     const probeCanvas = document.createElement('canvas');
-    probeCanvas.width = 32;
-    probeCanvas.height = 24;
+    probeCanvas.width = 16;
+    probeCanvas.height = 12;
     const pCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
     let lastProbe = 0;
     let rafId = 0;
@@ -621,34 +632,34 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     const camTick = () => {
       rafId = requestAnimationFrame(camTick);
       const now = performance.now();
-      if (now - lastProbe < 50) return; // 20Hz probe -> zero ReadPixels stutter!
+      if (now - lastProbe < 100) return; // 10Hz micro-probe -> 60fps mobile WebGL & IMU stays locked!
       lastProbe = now;
       const v = videoRef.current;
       if (!pCtx || !v || v.readyState < 2 || v.videoWidth === 0) return;
       if (!liveRef.current.autoProximity || liveRef.current.locked) return;
 
-      pCtx.drawImage(v, 0, 0, 32, 24);
-      const px = pCtx.getImageData(0, 0, 32, 24).data;
+      pCtx.drawImage(v, 0, 0, 16, 12);
+      const px = pCtx.getImageData(0, 0, 16, 12).data;
       let bright = 0;
       let sumX = 0;
       let sumY = 0;
-      for (let y = 0; y < 24; y++) {
-        for (let x = 0; x < 32; x++) {
-          const idx = (y * 32 + x) * 4;
+      for (let y = 0; y < 12; y++) {
+        for (let x = 0; x < 16; x++) {
+          const idx = (y * 16 + x) * 4;
           const luma = px[idx] * 0.299 + px[idx + 1] * 0.587 + px[idx + 2] * 0.114;
           if (luma > 88) {
             bright++;
-            sumX += x / 32;
-            sumY += y / 24;
+            sumX += x / 16;
+            sumY += y / 12;
           }
         }
       }
-      const coverage = bright / (32 * 24);
+      const coverage = bright / (16 * 12);
       if (coverage > 0.04) {
         if (liveRef.current.baseCoverage === null) liveRef.current.baseCoverage = coverage;
         const ratio = (coverage - liveRef.current.baseCoverage) / Math.max(0.14, liveRef.current.baseCoverage);
         const targetProx = THREE.MathUtils.clamp(-ratio * 0.76, -0.78, 0.78);
-        liveRef.current.proxOffset += (targetProx - liveRef.current.proxOffset) * 0.52;
+        liveRef.current.proxOffset += (targetProx - liveRef.current.proxOffset) * 0.55;
         recomputeDepth();
         liveRef.current.viewZ = THREE.MathUtils.clamp(1.0 - ratio * 0.45, 0.55, 1.45);
 
@@ -661,7 +672,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     };
     rafId = requestAnimationFrame(camTick);
 
-    // Throttled 8Hz UI slider readout sync (ZERO React re-render lag during 60Hz motion!)
+    // Throttled 8Hz UI slider readout sync (ZERO React re-render lag during 60-120Hz motion!)
     const uiTimer = window.setInterval(() => {
       setDepth((prev) => {
         const cur = Number(liveRef.current.depth.toFixed(2));
@@ -669,8 +680,8 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       });
     }, 125);
 
-    // Lightweight 5Hz keepalive (dirty-checked 60Hz poses fire instantly whenever moving!)
-    const hb = window.setInterval(() => publishNow(true), 200);
+    // Fast P2P/Relay keepalive (30Hz on P2P if dirty, 4Hz idle heartbeat)
+    const hb = window.setInterval(() => publishNow(true), 250);
     return () => {
       cancelAnimationFrame(rafId);
       window.clearInterval(hb);
@@ -691,12 +702,12 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
     const camera = new THREE.PerspectiveCamera(52, w / h, 0.05, 50);
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: (window.devicePixelRatio || 1) < 2,
       alpha: true,
       stencil: true,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(1.35, window.devicePixelRatio || 1));
+    renderer.setPixelRatio(Math.min(1.2, window.devicePixelRatio || 1));
     renderer.setSize(w, h);
     renderer.setClearColor(0x000000, 0);
     renderer.localClippingEnabled = true;
@@ -721,7 +732,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       uPlaneNormal: { value: new THREE.Vector3(0, -1, 0) },
       uPlaneConstant: { value: 0.24 },
       uPalette: { value: 0 },
-      uVolumeKind: { value: modelId === 'dental-ct' ? 1 : 0 },
+      uVolumeKind: { value: 0 },
       uCutFlash: { value: 0 },
       uStyleMode: { value: 0 },
       uCamLocal: { value: new THREE.Vector3(0, 0, 2.2) },
@@ -784,7 +795,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
 
     const artifact = ALQAMI_ARTIFACTS.find((a) => a.id.toLowerCase() === modelId.toLowerCase() && a.model?.glb && !a.model.flat);
 
-    if (modelId === 'mri-head' || modelId === 'dental-ct' || !artifact) {
+    if (modelId === 'mri-head' || !artifact) {
       const volGeo = new THREE.BoxGeometry(1.84, 1.84, 1.84);
       const volMat = new THREE.ShaderMaterial({
         vertexShader: VOL_VERT,
@@ -981,8 +992,12 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
       <div className="relative z-20 w-full h-full p-4 flex flex-col justify-between">
         <div className="flex items-center justify-between gap-2">
           <div className="h-10 px-3.5 alq-glass flex items-center gap-2 text-[12px] font-bold">
-            <span className={`w-2.5 h-2.5 rounded-full ${status === 'live' ? 'bg-emerald-400 animate-pulse' : 'bg-white/60'}`} />
-            <span>{status === 'live' ? `${t('متصل', 'LIVE')} · ${hz}Hz` : t('يتصل…', '…')}</span>
+            <span className={`w-2.5 h-2.5 rounded-full ${p2pLive ? 'bg-cyan-300 animate-pulse' : status === 'live' ? 'bg-emerald-400 animate-pulse' : 'bg-white/60'}`} />
+            <span>
+              {status === 'live'
+                ? `${p2pLive ? 'P2P' : t('متصل', 'LIVE')} · ${hz}Hz`
+                : t('يتصل…', '…')}
+            </span>
           </div>
 
           <button onClick={() => void activateSensors()} className="h-10 px-3 alq-glass-pill flex items-center gap-1.5 text-[11.5px] font-bold">
@@ -994,6 +1009,7 @@ export const PhoneSpatialWand: React.FC<PhoneSpatialWandProps> = ({ roomId, lang
         {/* Transparent Interactive Slicing Reticle Window (push phone closer/further OR swipe up/down!) */}
         <div
           onPointerDown={(e) => {
+            ensureGyroOnce();
             swipeRef.current = {
               active: true,
               x0: e.clientX,

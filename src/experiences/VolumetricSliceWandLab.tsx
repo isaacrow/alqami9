@@ -952,7 +952,7 @@ export const VolumetricSliceWandLab: React.FC<VolumetricSliceWandLabProps> = ({ 
           targetNormal.set(0, -1, 0).applyEuler(euler).normalize();
           currentDepth += (st.depth - currentDepth) * 0.45;
         }
-        currentNormal.lerp(targetNormal, 0.72).normalize();
+        currentNormal.lerp(targetNormal, 0.90).normalize();
       }
 
       const palIdx = st.palette === 'thermal' ? 1 : st.palette === 'xray' ? 2 : 0;

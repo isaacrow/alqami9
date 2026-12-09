@@ -174,7 +174,7 @@ export const SpatialExperiencesApp: React.FC = () => {
           ) : (
             <>
               {mode === 'slice-ar' && <SliceARLab initialArtifactId={artifactId} lang={lang} />}
-              {mode === 'astra-lab' && <ChemistryARLab lang={lang} />}
+              {mode === 'astra-lab' && <ChemistryARLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'virtual-museum' && <VirtualMuseumARLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'map-table' && <MapTableARLab lang={lang} onInspectInSliceAR={(id) => switchMode('slice-ar', id)} />}
               {mode === 'mri-wand' && <VolumetricSliceWandLab initialArtifactId={artifactId} lang={lang} />}

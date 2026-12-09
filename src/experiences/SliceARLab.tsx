@@ -564,19 +564,13 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         : a.model.glb,
       maxMm: parseArtifactMaxMm(a),
     }));
-    const dentalEntry: CatalogEntry = {
-      id: 'dental-ct',
-      title: { ar: 'أشعة الأسنان CT ثلاثية الأبعاد (صلب)', en: '3D Volumetric Dental CT Jaw' },
-      kind: 'volumetric-dental',
-      maxMm: 120,
-    };
     const mriEntry: CatalogEntry = {
       id: 'mri-head',
       title: { ar: 'مسح MRI ثلاثي الأبعاد (صلب)', en: '3D Volumetric MRI Head' },
       kind: 'volumetric-mri',
       maxMm: 220,
     };
-    return [glbs[0] ? glbs[0] : dentalEntry, dentalEntry, mriEntry, ...glbs.slice(1)];
+    return [glbs[0] ? glbs[0] : mriEntry, ...glbs.slice(1), mriEntry];
   }, []);
 
   const [item, setItem] = useState<CatalogEntry>(() => {
@@ -1694,45 +1688,67 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
     sliceStackGroup.visible = false;
     pipelineGroup.add(sliceStackGroup);
 
-    // Stage 2: 3D Bone Voxel Cube Reconstruction (InstancedMesh forming horseshoe dental jaw voxels!)
-    const voxelCoords: Array<{ x: number; y: number; z: number; tooth: boolean }> = [];
-    for (let yi = -4; yi <= 4; yi++) {
-      const y = yi * 0.11;
-      for (let ai = -7; ai <= 7; ai++) {
-        const ang = (ai / 7) * 1.35;
-        const rx = Math.sin(ang) * 0.43;
-        const rz = Math.cos(ang) * 0.42 + 0.02;
-        const isTeethBand = Math.abs(yi) <= 1 && Math.abs(ai) <= 6;
-        const isJawBand = Math.abs(yi) >= 2 && Math.abs(yi) <= 3;
-        const isRamus = Math.abs(ai) >= 6 && yi >= -2 && yi <= 3;
-        if (isTeethBand || isJawBand || isRamus) {
-          voxelCoords.push({ x: rx, y, z: rz, tooth: isTeethBand });
-        }
-      }
-    }
-    const voxelBoxGeo = new THREE.BoxGeometry(0.088, 0.088, 0.088);
-    const voxelBoxMat = new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.08 });
-    const voxelInst = new THREE.InstancedMesh(voxelBoxGeo, voxelBoxMat, voxelCoords.length);
-    const tmpDummy = new THREE.Object3D();
-    const boneC = new THREE.Color('#d8c49a');
-    const toothC = new THREE.Color('#f7f6ef');
-    voxelCoords.forEach((v, idx) => {
-      tmpDummy.position.set(v.x, v.y, v.z);
-      tmpDummy.scale.setScalar(1);
-      tmpDummy.updateMatrix();
-      voxelInst.setMatrixAt(idx, tmpDummy.matrix);
-      voxelInst.setColorAt(idx, v.tooth ? toothC : boneC);
+    // Stage 2: Real 3D Voxel Cube Reconstruction (dynamically voxelized from the ACTIVE museum .glb 3D model!)
+    let voxelCoords: Array<{ x: number; y: number; z: number; tint: number }> = [];
+    const voxelBoxGeo = new THREE.BoxGeometry(0.064, 0.064, 0.064);
+    const voxelBoxMat = new THREE.MeshStandardMaterial({
+      roughness: 0.42,
+      metalness: 0.16,
+      clippingPlanes: [sceneRefs.current.clipPlane],
     });
-    voxelInst.instanceMatrix.needsUpdate = true;
-    if (voxelInst.instanceColor) voxelInst.instanceColor.needsUpdate = true;
+    let voxelInst: THREE.InstancedMesh | null = null;
+    const tmpDummy = new THREE.Object3D();
     const voxelBoundBox = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.24, 1.12, 1.24)),
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.28, 1.28, 1.28)),
       new THREE.LineBasicMaterial({ color: 0x818cf8, transparent: true, opacity: 0.45 })
     );
     const voxelGroup = new THREE.Group();
-    voxelGroup.add(voxelInst, voxelBoundBox);
+    voxelGroup.add(voxelBoundBox);
     voxelGroup.visible = false;
     pipelineGroup.add(voxelGroup);
+
+    const buildVoxelsFromPoints = (pts: number[]) => {
+      if (voxelInst) {
+        voxelGroup.remove(voxelInst);
+        voxelInst.dispose();
+        voxelInst = null;
+      }
+      const step = 0.058;
+      const seen = new Set<string>();
+      const cells: Array<{ x: number; y: number; z: number; tint: number }> = [];
+      for (let i = 0; i < pts.length; i += 3) {
+        const qx = Math.round(pts[i] / step);
+        const qy = Math.round(pts[i + 1] / step);
+        const qz = Math.round(pts[i + 2] / step);
+        const key = `${qx},${qy},${qz}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          const wx = qx * step;
+          const wy = qy * step;
+          const wz = qz * step;
+          cells.push({ x: wx, y: wy, z: wz, tint: THREE.MathUtils.clamp((wy + 0.6) / 1.2, 0, 1) });
+          if (cells.length >= 1400) break;
+        }
+      }
+      voxelCoords = cells;
+      if (cells.length === 0) return;
+      const inst = new THREE.InstancedMesh(voxelBoxGeo, voxelBoxMat, cells.length);
+      const cLo = new THREE.Color('#8a7456');
+      const cHi = new THREE.Color('#efe4cd');
+      const tmpC = new THREE.Color();
+      cells.forEach((v, idx) => {
+        tmpDummy.position.set(v.x, v.y, v.z);
+        tmpDummy.scale.setScalar(1);
+        tmpDummy.updateMatrix();
+        inst.setMatrixAt(idx, tmpDummy.matrix);
+        tmpC.copy(cLo).lerp(cHi, v.tint);
+        inst.setColorAt(idx, tmpC);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      voxelInst = inst;
+      voxelGroup.add(inst);
+    };
 
     // Stage 3: GPU Raymarching Visualizer (Virtual Pixel Grid + Animated Marching Rays + 99% Opaque Hit Dots!)
     const raymarchGroup = new THREE.Group();
@@ -1848,6 +1864,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
 
           const nPts = Math.floor(ptsArr.length / 3);
           setPointCount(nPts);
+          buildVoxelsFromPoints(ptsArr);
           if (nPts > 0) {
             basePts = new Float32Array(ptsArr);
             normPts = new Float32Array(ptsArr.length);
@@ -2096,10 +2113,11 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
 
       if (st.window3dOn) {
         const eye = eyeRef.current;
-        // Crisp 0.45 off-axis eye tracking (zero sluggish lag!)
-        eye.x += (eye.tx - eye.x) * 0.45;
-        eye.y += (eye.ty - eye.y) * 0.45;
-        eye.z += (eye.tz - eye.z) * 0.45;
+        // Instant 0.82 off-axis eye tracking when phone is live P2P (zero sluggish lag!)
+        const eyeAlpha = rp.active ? 0.82 : 0.45;
+        eye.x += (eye.tx - eye.x) * eyeAlpha;
+        eye.y += (eye.ty - eye.y) * eyeAlpha;
+        eye.z += (eye.tz - eye.z) * eyeAlpha;
         const aspect = (container.clientWidth || 900) / Math.max(1, container.clientHeight || 650);
         applyOffAxisPerspective(camera, eye.x, eye.y, eye.z, halfHScreen * aspect, halfHScreen);
         // When Phone is slicing through the model: FREEZE THE MODEL 100% STOPPED IN MID-AIR!
@@ -2209,7 +2227,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
         wandGroup.visible = true;
       }
 
-      // 6b. Animate SLICE-AR Dental CT "How It Works" 4-Stage Pipeline Visualizers!
+      // 6b. Animate Real 3D Model "How It Works" 4-Stage Volumetric Pipeline Visualizers!
       sliceStackGroup.visible = st.pipelineStage === 1;
       voxelGroup.visible = st.pipelineStage === 2;
       raymarchGroup.visible = st.pipelineStage === 3;
@@ -2219,25 +2237,30 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       if (st.pipelineStage === 1) {
         const sweep = Math.sin(elapsed * 1.15);
         activeSliceFrame.position.y = sweep * 0.56;
+        // Live sweep slices right through the active 3D museum model!
+        if (!rp.active && !st.sliceLocked && st.sliceActive) {
+          const nSweep = new THREE.Vector3(0, -1, 0);
+          sceneRefs.current.clipPlane.set(nSweep, sweep * 0.56 * targetScale - nSweep.dot(pivot.position));
+        }
         const sliceIdx = Math.round(((sweep + 1) * 0.5) * 267) + 1;
         if (Math.floor(elapsed * 10) !== Math.floor((elapsed - dt) * 10)) {
           setPipelineSliceNo(sliceIdx);
         }
-      } else if (st.pipelineStage === 2) {
-        const buildPhase = (elapsed * 0.45) % 1.35;
+      } else if (st.pipelineStage === 2 && voxelInst) {
+        const wave = 0.5 + 0.5 * Math.sin(elapsed * 1.4);
         voxelCoords.forEach((v, idx) => {
-          const normY = (v.y + 0.5) / 1.0;
-          const s = THREE.MathUtils.clamp((buildPhase - normY * 0.85) * 4.5, 0.001, 1.0);
+          const normY = (v.y + 0.62) / 1.24;
+          const pulse = THREE.MathUtils.clamp((wave * 1.35 - normY * 0.45), 0.55, 1.02);
           tmpDummy.position.set(v.x, v.y, v.z);
-          tmpDummy.scale.setScalar(s);
+          tmpDummy.scale.setScalar(pulse);
           tmpDummy.updateMatrix();
-          voxelInst.setMatrixAt(idx, tmpDummy.matrix);
+          voxelInst!.setMatrixAt(idx, tmpDummy.matrix);
         });
         voxelInst.instanceMatrix.needsUpdate = true;
       } else if (st.pipelineStage === 3) {
         rayHitDots.forEach((rd) => {
           const march = ((elapsed * 0.75 + rd.phase) % 1.0);
-          rd.dot.position.z = THREE.MathUtils.lerp(0.86, 0.36, march);
+          rd.dot.position.z = THREE.MathUtils.lerp(0.86, 0.28, march);
           rd.dot.scale.setScalar(0.8 + Math.sin(elapsed * 6 + rd.phase) * 0.25);
         });
       }
@@ -2271,7 +2294,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
       }
 
       // Show true GPU Stencil Solid Cross-Section Cap on any GLB artifact when Slice + Solid are ON!
-      const useStencilCap = Boolean(modelGroup && st.sliceActive && st.solidCap);
+      const useStencilCap = Boolean(modelGroup && st.sliceActive && st.solidCap && st.pipelineStage !== 2);
       if (stencilGroup) stencilGroup.visible = useStencilCap;
       solidCapMesh.visible = useStencilCap;
       if (useStencilCap) {
@@ -2834,12 +2857,12 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
                 : `Slice ${pipelineSliceNo} / 268 — Stacking 2D CT scans into one 3D volume`)}
             {pipelineStage === 2 &&
               (isAr
-                ? 'تحويل كل بكسل إلى مكعب فوكسل ثلاثي الأبعاد مع خريطة كثافة العظم والمينا'
-                : 'Pixels become 3D bone & enamel voxels assembling one solid volume')}
+                ? 'تحويل نقاط النموذج الأثري ثلاثي الأبعاد إلى مكعبات فوكسل قابلة للقطع المباشر'
+                : 'Real 3D artifact mesh quantized into sliceable 3D volume voxels')}
             {pipelineStage === 3 &&
               (isAr
                 ? 'لكل بكسل يمر شعاع عبر الحجم: شفافية 0% ← 99% معتم (توقف وإضاءة)'
-                : 'Per-pixel GPU raymarching: 0% transparent → 99% opaque: stop + bone shading')}
+                : 'Per-pixel GPU raymarching: 0% transparent → 99% opaque: stop + surface shading')}
             {pipelineStage === 4 &&
               `x ${(eyeRef.current.x * 12).toFixed(1)}cm · y ${(eyeRef.current.y * 12).toFixed(1)}cm · z ${(slicePos * 10).toFixed(1)}cm · tilt ${sliceTilt}°`}
           </div>
@@ -2861,13 +2884,7 @@ export const SliceARLab: React.FC<SliceARLabProps> = ({ initialArtifactId, lang 
               Icon: Eye,
               onClick: () => {
                 spatialSound.playAlqamiChime();
-                if (pipelineStage === 0) {
-                  const dental = catalog.find((c) => c.id === 'dental-ct');
-                  if (dental && item.id !== 'dental-ct') setItem(dental);
-                  setPipelineStage(1);
-                } else {
-                  setPipelineStage(0);
-                }
+                setPipelineStage((cur) => (cur === 0 ? 1 : 0));
               },
             },
             { id: 'portal', label: t('بوابة', 'Portal'), active: portalMode !== 'off', Icon: Orbit, onClick: togglePortal },

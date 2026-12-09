@@ -17,34 +17,45 @@ export interface LiveGyroPose {
  * Draws the live rear camera behind transparent Three.js / AR HUD canvases,
  * with automatic start attempt + 1-tap AR toggle & iOS gyro permission.
  */
-export function useLiveARCamera(autoTry = true, facing: 'environment' | 'user' = 'environment') {
+export function useLiveARCamera(autoTry = true, initialFacing: 'environment' | 'user' = 'environment') {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const [facing, setFacing] = useState<'environment' | 'user'>(initialFacing);
   const [arOn, setArOn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const gyroRef = useRef<LiveGyroPose>({ yaw: 0, pitch: 0, roll: 0, heading: 0, active: false });
   const baseRef = useRef<{ a: number; b: number; g: number } | null>(null);
+  const startingRef = useRef(false);
 
-  const startAR = useCallback(async () => {
-    if (busy || !videoRef.current) return false;
+  const startAR = useCallback(async (overrideFacing?: 'environment' | 'user') => {
+    if (startingRef.current || !videoRef.current) return false;
+    const targetFacing = overrideFacing ?? facing;
+    startingRef.current = true;
     setBusy(true);
+    setError(null);
+    // Request iOS gyro/motion permission immediately inside the user gesture!
+    const gyroPromise = requestGyroPermission().catch(() => false);
     try {
-      const [{ stream }] = await Promise.all([
-        startLiveCamera(videoRef.current, facing),
-        requestGyroPermission(),
-      ]);
+      stopLiveCamera(streamRef.current, videoRef.current);
+      streamRef.current = null;
+      const { stream } = await startLiveCamera(videoRef.current, targetFacing);
+      await gyroPromise;
       streamRef.current = stream;
       baseRef.current = null;
       gyroRef.current.active = true;
       setArOn(true);
       return true;
-    } catch {
+    } catch (err) {
+      await gyroPromise;
       setArOn(false);
+      setError(err instanceof Error ? err.message : 'Camera unavailable');
       return false;
     } finally {
+      startingRef.current = false;
       setBusy(false);
     }
-  }, [busy, facing]);
+  }, [facing]);
 
   const stopAR = useCallback(() => {
     stopLiveCamera(streamRef.current, videoRef.current);
@@ -63,28 +74,46 @@ export function useLiveARCamera(autoTry = true, facing: 'environment' | 'user' =
     }
   }, [arOn, startAR, stopAR]);
 
-  // Attempt automatic rear camera startup when entering an AR view (works immediately once permission granted!)
+  const flipCamera = useCallback(async () => {
+    spatialSound.playPinchTap();
+    const next: 'environment' | 'user' = facing === 'environment' ? 'user' : 'environment';
+    setFacing(next);
+    await startAR(next);
+  }, [facing, startAR]);
+
+  // Attempt automatic camera startup when entering an AR view (with safe delay after previous tab cleanup!)
   useEffect(() => {
     if (!autoTry) return;
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      if (videoRef.current && !streamRef.current) {
-        void startLiveCamera(videoRef.current, facing)
-          .then(({ stream }) => {
-            streamRef.current = stream;
-            gyroRef.current.active = true;
-            setArOn(true);
-          })
-          .catch(() => {
-            /* user can tap the AR button to grant permission via gesture */
-          });
-      }
-    }, 150);
+      if (cancelled || !videoRef.current || streamRef.current || startingRef.current) return;
+      startingRef.current = true;
+      void startLiveCamera(videoRef.current, initialFacing)
+        .then(({ stream }) => {
+          if (cancelled) {
+            stream.getTracks().forEach((tr) => tr.stop());
+            return;
+          }
+          streamRef.current = stream;
+          gyroRef.current.active = true;
+          setArOn(true);
+          setError(null);
+        })
+        .catch(() => {
+          /* user can tap the AR button to grant permission via gesture */
+        })
+        .finally(() => {
+          startingRef.current = false;
+        });
+    }, 320);
     return () => {
+      cancelled = true;
       window.clearTimeout(timer);
       stopLiveCamera(streamRef.current, videoRef.current);
       streamRef.current = null;
+      startingRef.current = false;
     };
-  }, [autoTry, facing]);
+  }, [autoTry, initialFacing]);
 
   // Continuous live gyroscope + compass tracking
   useEffect(() => {
@@ -110,7 +139,7 @@ export function useLiveARCamera(autoTry = true, facing: 'environment' | 'user' =
     return () => window.removeEventListener('deviceorientation', onOrient);
   }, []);
 
-  return { videoRef, arOn, busy, gyroRef, toggleAR, startAR, stopAR };
+  return { videoRef, arOn, busy, error, facing, gyroRef, toggleAR, startAR, stopAR, flipCamera };
 }
 
 export const ARCameraVideo: React.FC<{

@@ -501,10 +501,10 @@ export const VirtualMuseumARLab: React.FC<{
       const dt = Math.min(0.05, clock.getDelta());
       const st = stateRef.current;
 
-      // Combine touch/mouse yaw+pitch with live phone AR gyroscope look-around!
+      // Combine touch/mouse yaw+pitch with live phone AR gyroscope look-around (g.yaw & g.pitch are ALREADY in radians!)
       const g = ar.gyroRef.current;
-      const gYaw = st.arActive ? THREE.MathUtils.degToRad(g.yaw * 0.65) : 0;
-      const gPitch = st.arActive ? THREE.MathUtils.degToRad(g.pitch * 0.45) : 0;
+      const gYaw = st.arActive && g.active ? g.yaw : 0;
+      const gPitch = st.arActive && g.active ? g.pitch * 0.8 : 0;
       camera.position.lerp(camPos, 0.22);
       tmpEuler.set(THREE.MathUtils.clamp(camPitch + gPitch, -0.75, 0.65), camYaw + gYaw, 0, 'YXZ');
       camera.quaternion.setFromEuler(tmpEuler);
@@ -560,15 +560,23 @@ export const VirtualMuseumARLab: React.FC<{
   return (
     <div dir={isAr ? 'rtl' : 'ltr'} className="relative w-full h-full bg-[#090b10] text-white overflow-hidden select-none">
       {/* Layer 0: Live Real AR Camera */}
-      <ARCameraVideo videoRef={ar.videoRef} arOn={ar.arOn} />
+      <ARCameraVideo videoRef={ar.videoRef} arOn={ar.arOn} mirror={ar.facing === 'user'} />
 
       {/* Layer 1: Live 200° Arc 3D Museum Plinths Canvas */}
       <div ref={mountRef} className="absolute inset-0 z-10 touch-none" />
 
-      {/* Center Subtle Aim Reticle */}
+      {/* Center Subtle Aim Reticle + 1-Tap AR Camera Activation if browser blocked auto-start */}
       {!liftedId && (
-        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3">
           <div className="w-7 h-7 rounded-full border border-white/45 shadow-[0_0_12px_rgba(255,255,255,0.2)]" />
+          {!ar.arOn && (
+            <button
+              onClick={() => void ar.startAR()}
+              className="pointer-events-auto h-10 px-5 alq-glass-active text-[12px] font-extrabold shadow-xl"
+            >
+              {ar.busy ? '…' : t('اضغط لتفعيل كاميرا AR الحقيقية', 'Tap to Start Real AR Camera')}
+            </button>
+          )}
         </div>
       )}
 
@@ -592,7 +600,12 @@ export const VirtualMuseumARLab: React.FC<{
         </div>
 
         <div className="flex items-center gap-1.5 pointer-events-auto">
-          <ARTogglePill arOn={ar.arOn} busy={ar.busy} onClick={() => void ar.toggleAR()} labelOn="AR ON" labelOff={t('كاميرا AR', 'AR Cam')} />
+          <ARTogglePill arOn={ar.arOn} busy={ar.busy} onClick={() => void ar.toggleAR()} labelOn="AR ON" labelOff={t('تفعيل AR', 'Start AR')} />
+          {ar.arOn && (
+            <button onClick={() => void ar.flipCamera()} className="h-9 px-2.5 alq-glass-pill text-[11px] font-bold" title={t('تبديل الكاميرا', 'Flip Camera')}>
+              {ar.facing === 'environment' ? t('أمامية', 'Front') : t('خلفية', 'Rear')}
+            </button>
+          )}
           <div className="relative">
             <button
               onClick={() => setRoomPickerOpen((v) => !v)}

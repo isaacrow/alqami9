@@ -628,8 +628,8 @@ export const MapTableARLab: React.FC<{
       }
 
       const g = ar.gyroRef.current;
-      const gYaw = st.arActive ? THREE.MathUtils.degToRad(g.yaw * 0.5) : 0;
-      const gPitch = st.arActive ? THREE.MathUtils.degToRad(g.pitch * 0.35) : 0;
+      const gYaw = st.arActive && g.active ? g.yaw * 0.9 : 0;
+      const gPitch = st.arActive && g.active ? g.pitch * 0.65 : 0;
       const yaw = orbitYaw + gYaw;
       const pitch = THREE.MathUtils.clamp(orbitPitch + gPitch, 0.26, 1.42);
       camera.position.set(
@@ -684,13 +684,13 @@ export const MapTableARLab: React.FC<{
   return (
     <div dir={isAr ? 'rtl' : 'ltr'} className="relative w-full h-full bg-[#070a10] text-white overflow-hidden select-none">
       {/* Layer 0: Live Real AR Camera */}
-      <ARCameraVideo videoRef={ar.videoRef} arOn={ar.arOn} />
+      <ARCameraVideo videoRef={ar.videoRef} arOn={ar.arOn} mirror={ar.facing === 'user'} />
 
       {/* Layer 1: 3D Tabletop Map Canvas */}
       <div ref={mountRef} className="absolute inset-0 z-10 touch-none" />
 
-      {/* Center Aim Reticle (exact MapTableView.swift Circle stroke!) */}
-      <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+      {/* Center Aim Reticle + 1-Tap AR Activation if browser blocked auto-start */}
+      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3">
         {placed ? (
           <div
             className={`rounded-full border transition-all duration-150 ${
@@ -699,6 +699,14 @@ export const MapTableARLab: React.FC<{
           />
         ) : (
           <div className="text-3xl font-light text-white drop-shadow">+</div>
+        )}
+        {!ar.arOn && (
+          <button
+            onClick={() => void ar.startAR()}
+            className="pointer-events-auto h-10 px-5 alq-glass-active text-[12px] font-extrabold shadow-xl"
+          >
+            {ar.busy ? '…' : t('اضغط لتفعيل كاميرا AR الحقيقية', 'Tap to Start Real AR Camera')}
+          </button>
         )}
       </div>
 
@@ -718,7 +726,12 @@ export const MapTableARLab: React.FC<{
           </div>
 
           <div className="flex items-center gap-1.5 pointer-events-auto">
-            <ARTogglePill arOn={ar.arOn} busy={ar.busy} onClick={() => void ar.toggleAR()} labelOn="AR ON" labelOff={t('كاميرا AR', 'AR Cam')} />
+            <ARTogglePill arOn={ar.arOn} busy={ar.busy} onClick={() => void ar.toggleAR()} labelOn="AR ON" labelOff={t('تفعيل AR', 'Start AR')} />
+            {ar.arOn && (
+              <button onClick={() => void ar.flipCamera()} className="h-9 px-2.5 alq-glass-pill text-[11px] font-bold">
+                {ar.facing === 'environment' ? t('أمامية', 'Front') : t('خلفية', 'Rear')}
+              </button>
+            )}
             <button
               onClick={() => setSearchOpen((v) => !v)}
               className={`h-8 w-8 flex items-center justify-center ${searchOpen ? 'alq-glass-active' : 'alq-glass-pill'}`}
@@ -820,7 +833,7 @@ export const MapTableARLab: React.FC<{
         <div className="absolute top-32 left-1/2 -translate-x-1/2 z-30 alq-glass-active px-4 py-2 flex items-center gap-3 shadow-2xl">
           <Navigation
             className="w-5 h-5 text-amber-300 transition-transform"
-            style={{ transform: `rotate(${Math.round(-ar.gyroRef.current.yaw * 1.2)}deg)` }}
+            style={{ transform: `rotate(${Math.round(THREE.MathUtils.radToDeg(-ar.gyroRef.current.yaw))}deg)` }}
           />
           <div>
             <div className="text-[12px] font-extrabold">
